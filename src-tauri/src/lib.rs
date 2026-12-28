@@ -12,14 +12,38 @@ use engine::orphan::run_audit_scan;
 use engine::scheduler::{spawn_memory_monitor, spawn_scheduler};
 use engine::watcher::spawn_registry_watcher;
 use os::{PermissionProvider, ProcessMonitor};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    let single_instance_guard = {
+        let is_elevated_relaunch = std::env::args().any(|a| a == "--elevated-relaunch");
+        match os::windows::single_instance::acquire(is_elevated_relaunch) {
+            Ok(Some(guard)) => Some(guard),
+            Ok(None) => return,
+            Err(_) => None,
+        }
+    };
+
+    #[cfg(windows)]
+    let single_instance_cell = Arc::new(Mutex::new(single_instance_guard));
+
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
-        .setup(|app| {
+        .setup(move |app| {
+            #[cfg(windows)]
+            {
+                if let Ok(guard_opt) = single_instance_cell.lock() {
+                    if let Some(guard) = guard_opt.as_ref() {
+                        guard.spawn_activation_listener(app.handle().clone());
+                    }
+                }
+                app.manage(os::windows::single_instance::SingleInstanceState(
+                    Arc::clone(&single_instance_cell),
+                ));
+            }
             let data_dir = app
                 .path()
                 .app_data_dir()
@@ -49,10 +73,16 @@ pub fn run() {
                 if run_audit_scan(init_db.as_ref(), init_provider.as_ref()).is_ok() {
                     let _ = init_handle.emit("permissions-updated", ());
                 }
+                if init_handle.get_webview_window("main").is_none() {
+                    tray::trim_idle_memory(&init_handle);
+                }
             });
 
+            let start_minimized = std::env::args().any(|a| a == "--minimized");
             tray::setup_tray(app.handle())?;
-            tray::open_or_recreate_main_window(app.handle())?;
+            if !start_minimized {
+                tray::open_or_recreate_main_window(app.handle())?;
+            }
             spawn_scheduler(
                 app.handle().clone(),
                 Arc::clone(&db),
@@ -78,19 +108,20 @@ pub fn run() {
             commands::settings::update_settings,
             commands::settings::get_elevation_status,
             commands::settings::relaunch_as_admin,
+            commands::settings::get_auto_startup,
+            commands::settings::set_auto_startup,
             commands::security::get_security_overview,
             commands::security::scan_security_posture,
             commands::security::list_security_checks,
             commands::security::get_system_inventory,
             commands::security::list_applications,
             commands::security::list_processes,
+            commands::security::terminate_process,
             commands::security::get_network_monitor_snapshot,
             commands::security::list_persistence_items,
-            commands::security::list_file_baselines,
-            commands::security::add_file_baseline,
-            commands::security::verify_file_baselines,
-            commands::security::remove_file_baseline,
             commands::security::get_firewall_snapshot,
+            commands::security::set_firewall_rule_enabled,
+            commands::security::delete_firewall_rule,
             commands::security::list_ai_tools,
             commands::security::list_incidents,
             commands::security::update_incident_status,

@@ -2,6 +2,7 @@ pub mod appx;
 pub mod elevation;
 pub mod process;
 pub mod registry;
+pub mod single_instance;
 
 use crate::models::permission::{AppType, RegistryHive};
 use crate::os::{OsError, PermissionProvider, RawConsentEntry};

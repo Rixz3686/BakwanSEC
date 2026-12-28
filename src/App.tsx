@@ -4,7 +4,6 @@ import {
   Activity,
   AlertTriangle,
   Bot,
-  FileCheck,
   FileText,
   Flame,
   Globe,
@@ -59,9 +58,6 @@ const Applications = lazy(() =>
 );
 const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
 const DeepClean = lazy(() => import("./pages/DeepClean").then((m) => ({ default: m.DeepClean })));
-const FileIntegrity = lazy(() =>
-  import("./pages/FileIntegrity").then((m) => ({ default: m.FileIntegrity })),
-);
 const Firewall = lazy(() => import("./pages/Firewall").then((m) => ({ default: m.Firewall })));
 const Incidents = lazy(() => import("./pages/Incidents").then((m) => ({ default: m.Incidents })));
 const MemReduct = lazy(() => import("./pages/MemReduct").then((m) => ({ default: m.MemReduct })));
@@ -121,7 +117,6 @@ type Tab =
   | "applications"
   | "processes"
   | "network"
-  | "fim"
   | "persistence"
   | "ai_tools"
   | "firewall"
@@ -156,10 +151,6 @@ const TAB_META: Record<Tab, { title: string; subtitle: string }> = {
   network: {
     title: "Network",
     subtitle: "Active IPv4 and IPv6 TCP/UDP endpoints mapped to owning processes.",
-  },
-  fim: {
-    title: "File Integrity",
-    subtitle: "SHA-256 baseline verification for selected system and configuration files.",
   },
   persistence: {
     title: "Persistence",
@@ -228,7 +219,6 @@ const NAV_GROUPS: {
       { id: "applications", label: "Applications", icon: HardDrive },
       { id: "processes", label: "Processes", icon: Terminal },
       { id: "network", label: "Network", icon: Globe },
-      { id: "fim", label: "File Integrity", icon: FileCheck },
       { id: "persistence", label: "Persistence", icon: Shield },
       { id: "ai_tools", label: "AI Tools", icon: Bot },
     ],
@@ -343,7 +333,7 @@ export default function App() {
           aria-label="Primary Navigation"
           className="sidebar-shell relative flex shrink-0 flex-col overflow-hidden"
           style={{
-            width: collapsed ? "68px" : "260px",
+            width: collapsed ? "64px" : "216px",
             background: "var(--bg-sidebar)",
             borderRight: "1px solid var(--border-subtle)",
           }}
@@ -598,14 +588,15 @@ export default function App() {
             {tab === "posture" && <Posture onOpenFinding={setDrawerFinding} />}
             {tab === "incidents" && <Incidents onOpenFinding={setDrawerFinding} />}
             {tab === "applications" && <Applications />}
-            {tab === "processes" && <Processes />}
+            {tab === "processes" && (
+              <Processes onRequestRemediation={setRemediationPreview} />
+            )}
             {tab === "network" && (
               <Network
                 onRequestRemediation={setRemediationPreview}
                 onToast={showToast}
               />
             )}
-            {tab === "fim" && <FileIntegrity />}
             {tab === "persistence" && <Persistence />}
             {tab === "ai_tools" && <AiTools />}
             {tab === "firewall" && (
@@ -720,9 +711,10 @@ export default function App() {
                     loading={loading}
                     error={error}
                     onRevokeNow={async (id) => {
-                      await revokePermissionNow(id);
+                      const res = await revokePermissionNow(id);
                       await refreshAll();
-                      showToast("Permission set to Deny.");
+                      showToast(res.note || "Permission set to Deny.");
+                      return res;
                     }}
                     onToggleTrust={async (id, trusted) => {
                       await setPermissionTrusted(id, trusted);

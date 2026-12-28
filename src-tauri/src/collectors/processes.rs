@@ -1,6 +1,8 @@
+use crate::models::permission::AppType;
 use crate::models::security::ProcessInfo;
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 static PROCESS_LIST_STATE: OnceLock<Mutex<System>> = OnceLock::new();
 
@@ -51,4 +53,123 @@ pub fn collect_processes() -> Vec<ProcessInfo> {
         .collect();
     list.sort_by_key(|a| std::cmp::Reverse(a.memory_mb));
     list
+}
+
+pub fn terminate_process(pid: u32) -> Result<String, String> {
+    if pid == 0 || pid == 4 {
+        return Err("Cannot terminate critical Windows system process".to_string());
+    }
+    if pid == std::process::id() {
+        return Err("Cannot terminate BakwanSEC itself from the process list".to_string());
+    }
+    let lock = PROCESS_LIST_STATE.get_or_init(|| Mutex::new(System::new()));
+    let mut sys = lock
+        .lock()
+        .map_err(|_| "Process state lock poisoned".to_string())?;
+    let target = Pid::from_u32(pid);
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[target]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    let proc_info = sys
+        .process(target)
+        .ok_or_else(|| format!("Process PID {pid} is no longer running"))?;
+    let name = proc_info.name().to_string_lossy().into_owned();
+    if proc_info.kill() {
+        Ok(name)
+    } else {
+        Err(format!(
+            "Failed to stop {name} (PID {pid}). Try Run as Admin for elevated processes."
+        ))
+    }
+}
+
+pub fn terminate_matching_processes(
+    app_identifier: &str,
+    display_name: &str,
+    app_type: AppType,
+) -> Vec<u32> {
+    let lock = PROCESS_LIST_STATE.get_or_init(|| Mutex::new(System::new()));
+    let Ok(mut sys) = lock.lock() else {
+        return Vec::new();
+    };
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+    );
+
+    let self_pid = std::process::id();
+    let id_lower = app_identifier.to_ascii_lowercase();
+    let exe_file_lower = Path::new(app_identifier)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let pkg_prefix = id_lower.split('_').next().unwrap_or(&id_lower).to_string();
+    let short_name = pkg_prefix
+        .rsplit('.')
+        .next()
+        .unwrap_or(&pkg_prefix)
+        .to_string();
+    let display_lower = display_name.to_ascii_lowercase();
+
+    let mut killed = Vec::new();
+    for (pid, proc_info) in sys.processes() {
+        let pid_u32 = pid.as_u32();
+        if pid_u32 == 0 || pid_u32 == 4 || pid_u32 == self_pid {
+            continue;
+        }
+        let proc_name_lower = proc_info.name().to_string_lossy().to_ascii_lowercase();
+        let proc_stem = proc_name_lower
+            .strip_suffix(".exe")
+            .unwrap_or(&proc_name_lower);
+        let exe_lower = proc_info
+            .exe()
+            .map(|p| p.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+
+        let matched = match app_type {
+            AppType::Win32 => {
+                (!id_lower.is_empty() && exe_lower == id_lower)
+                    || (!exe_file_lower.is_empty()
+                        && exe_file_lower.ends_with(".exe")
+                        && proc_name_lower == exe_file_lower)
+            }
+            AppType::Uwp | AppType::Unknown => {
+                (!pkg_prefix.is_empty() && exe_lower.contains(&pkg_prefix))
+                    || (short_name.len() >= 4 && proc_stem == short_name)
+                    || (display_lower.len() >= 4 && proc_stem == display_lower)
+            }
+        };
+
+        if matched && proc_info.kill() {
+            killed.push(pid_u32);
+        }
+    }
+    killed
+}
+
+pub fn reset_process_cache() {
+    if let Some(lock) = PROCESS_LIST_STATE.get() {
+        if let Ok(mut sys) = lock.lock() {
+            *sys = System::new();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_process_cache_clears_cached_processes() {
+        let _ = collect_processes();
+        reset_process_cache();
+        if let Some(lock) = PROCESS_LIST_STATE.get() {
+            let sys = lock.lock().expect("lock process state");
+            assert!(sys.processes().is_empty());
+        }
+    }
 }

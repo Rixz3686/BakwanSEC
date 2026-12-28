@@ -1,25 +1,30 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { Search, Shield, ShieldAlert } from "lucide-react";
+import { RefreshCw, Search, Shield, ShieldAlert, Trash2 } from "lucide-react";
 import type { RemediationPreview } from "../components/RemediationModal";
 import { StatusBadge } from "../components/StatusBadge";
 import {
   applyManagedFirewallRule,
+  deleteFirewallRule,
   getFirewallSnapshot,
   listManagedFirewallRules,
   rollbackManagedFirewallRule,
+  setFirewallRuleEnabled,
 } from "../lib/tauri";
-import type { FirewallSnapshot, ManagedFirewallRule } from "../types/security";
+import type { FirewallRule, FirewallSnapshot, ManagedFirewallRule } from "../types/security";
 
 interface FirewallProps {
   onRequestRemediation: (preview: RemediationPreview) => void;
 }
 
 type FirewallTab = "rules" | "managed" | "profiles";
+type RuleFilter = "all" | "enabled" | "disabled" | "allow" | "block" | "in" | "out";
 
 export function Firewall({ onRequestRemediation }: FirewallProps) {
   const [snap, setSnap] = useState<FirewallSnapshot | null>(null);
   const [managed, setManaged] = useState<ManagedFirewallRule[]>([]);
   const [activeTab, setActiveTab] = useState<FirewallTab>("rules");
+  const [ruleFilter, setRuleFilter] = useState<RuleFilter>("all");
+  const [showAllRules, setShowAllRules] = useState(false);
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [ruleName, setRuleName] = useState("");
@@ -48,14 +53,56 @@ export function Firewall({ onRequestRemediation }: FirewallProps) {
   const filteredRules = useMemo(() => {
     if (!snap) return [];
     const q = deferredQuery.trim().toLowerCase();
-    if (!q) return snap.rules;
-    return snap.rules.filter(
-      (r) =>
+    return snap.rules.filter((r) => {
+      if (ruleFilter === "enabled" && !r.enabled) return false;
+      if (ruleFilter === "disabled" && r.enabled) return false;
+      if (ruleFilter === "allow" && !r.action.toLowerCase().includes("allow")) return false;
+      if (ruleFilter === "block" && !r.action.toLowerCase().includes("block")) return false;
+      if (ruleFilter === "in" && !r.direction.toLowerCase().startsWith("in")) return false;
+      if (ruleFilter === "out" && !r.direction.toLowerCase().startsWith("out")) return false;
+      if (!q) return true;
+      return (
         r.name.toLowerCase().includes(q) ||
         r.app_path.toLowerCase().includes(q) ||
-        r.local_port.toLowerCase().includes(q),
-    );
-  }, [snap, deferredQuery]);
+        r.local_port.toLowerCase().includes(q)
+      );
+    });
+  }, [snap, deferredQuery, ruleFilter]);
+
+  const handleToggleRule = (rule: FirewallRule) => {
+    const nextEnabled = !rule.enabled;
+    onRequestRemediation({
+      title: `${nextEnabled ? "Enable" : "Disable"} Firewall Rule`,
+      targetResource: rule.name,
+      stateBefore: `Rule '${rule.name}' (${rule.direction} ${rule.action}) is currently ${rule.enabled ? "Enabled" : "Disabled"}.`,
+      stateAfter: `netsh advfirewall rule '${rule.name}' set to ${nextEnabled ? "enable=yes" : "enable=no"}.`,
+      sideEffects: nextEnabled
+        ? "Traffic matching this rule will be processed again."
+        : "This firewall rule will stop enforcing until re-enabled.",
+      requiredPrivilege: "Administrator (UAC elevated)",
+      rollbackPlan: `Click ${nextEnabled ? "Disable" : "Enable"} on this rule to revert.`,
+      onApprove: async () => {
+        await setFirewallRuleEnabled(rule.name, nextEnabled);
+        load();
+      },
+    });
+  };
+
+  const handleDeleteRule = (rule: FirewallRule) => {
+    onRequestRemediation({
+      title: "Delete Firewall Rule",
+      targetResource: rule.name,
+      stateBefore: `Rule '${rule.name}' (${rule.direction} ${rule.action}) exists in Windows Firewall.`,
+      stateAfter: "Rule permanently removed from Windows Firewall.",
+      sideEffects: "Windows or third-party apps may need to recreate this rule if required.",
+      requiredPrivilege: "Administrator (UAC elevated)",
+      rollbackPlan: "Recreate the rule via Managed Blocks or Windows Defender Firewall.",
+      onApprove: async () => {
+        await deleteFirewallRule(rule.name);
+        load();
+      },
+    });
+  };
 
   const openApproval = () => {
     setActionError(null);
@@ -141,38 +188,81 @@ export function Firewall({ onRequestRemediation }: FirewallProps) {
           </div>
 
           {activeTab === "rules" && (
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
-                style={{ color: "var(--text-muted)" }}
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                aria-label="Search firewall rules"
-                placeholder="Search rules, ports, or paths..."
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                className="pill-input w-60 pl-8 pr-3 text-xs focus:outline-none"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
+                  style={{ color: "var(--text-muted)" }}
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  aria-label="Search firewall rules"
+                  placeholder="Search rules, ports, or paths..."
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  className="pill-input w-56 pl-8 pr-3 text-xs focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={load}
+                className="btn-secondary inline-flex h-[32px] cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Refresh</span>
+              </button>
             </div>
           )}
         </div>
       </div>
 
       {activeTab === "rules" && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                ["all", "All"],
+                ["enabled", "Enabled"],
+                ["disabled", "Disabled"],
+                ["allow", "Allow"],
+                ["block", "Block"],
+                ["in", "Inbound"],
+                ["out", "Outbound"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setRuleFilter(key)}
+                className={`h-[28px] cursor-pointer px-2.5 text-xs font-medium ${
+                  ruleFilter === key ? "btn-primary" : "btn-secondary"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+            Showing {showAllRules ? filteredRules.length : Math.min(filteredRules.length, 300)} of {filteredRules.length}
+          </span>
+        </div>
+      )}
+
+      {activeTab === "rules" && (
         <div className="table-shell min-h-0 flex-1">
           <table className="w-full table-fixed text-left text-[13px]">
             <thead>
               <tr>
-                <th className="w-[52%] px-4 py-2.5">Rule</th>
-                <th className="w-[14%] px-4 py-2.5">Direction</th>
-                <th className="w-[16%] px-4 py-2.5">Action</th>
-                <th className="w-[18%] px-4 py-2.5">Protocol / Port</th>
+                <th className="w-[40%] px-4 py-2.5">Rule</th>
+                <th className="w-[10%] px-3 py-2.5">Dir</th>
+                <th className="w-[14%] px-3 py-2.5">Action</th>
+                <th className="w-[16%] px-3 py-2.5">Protocol / Port</th>
+                <th className="w-[20%] px-3 py-2.5 text-right">Controls</th>
               </tr>
             </thead>
             <tbody>
-              {filteredRules.map((r, idx) => (
+              {(showAllRules ? filteredRules : filteredRules.slice(0, 300)).map((r, idx) => (
                 <tr key={`${r.name}-${idx}`}>
                   <td className="px-4 py-2">
                     <div
@@ -183,10 +273,10 @@ export function Firewall({ onRequestRemediation }: FirewallProps) {
                       {r.name}
                     </div>
                   </td>
-                  <td className="px-4 py-2 text-xs whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
+                  <td className="px-3 py-2 text-xs whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
                     {r.direction}
                   </td>
-                  <td className="px-4 py-2 text-xs whitespace-nowrap">
+                  <td className="px-3 py-2 text-xs whitespace-nowrap">
                     <span
                       style={{
                         color:
@@ -204,16 +294,47 @@ export function Firewall({ onRequestRemediation }: FirewallProps) {
                     )}
                   </td>
                   <td
-                    className="truncate px-4 py-2 font-mono text-xs tabular-nums whitespace-nowrap"
+                    className="truncate px-3 py-2 font-mono text-xs tabular-nums whitespace-nowrap"
                     style={{ color: "var(--text-secondary)" }}
                     title={`${r.protocol}:${r.local_port}`}
                   >
                     {r.protocol}:{r.local_port}
                   </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRule(r)}
+                        className="btn-secondary h-[26px] cursor-pointer px-2 text-xs"
+                      >
+                        {r.enabled ? "Disable" : "Enable"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRule(r)}
+                        className="btn-danger inline-flex h-[26px] cursor-pointer items-center px-2 text-xs"
+                        title="Delete rule"
+                        aria-label={`Delete ${r.name}`}
+                      >
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {!showAllRules && filteredRules.length > 300 && (
+            <div className="flex justify-center p-3">
+              <button
+                type="button"
+                onClick={() => setShowAllRules(true)}
+                className="btn-secondary h-[30px] cursor-pointer px-4 text-xs font-medium"
+              >
+                Show all {filteredRules.length} rules
+              </button>
+            </div>
+          )}
         </div>
       )}
 

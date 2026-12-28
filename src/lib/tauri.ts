@@ -8,7 +8,6 @@ import type {
 import type {
   AiToolEntry,
   ExportResult,
-  FileBaseline,
   FirewallSnapshot,
   Incident,
   IncidentStatus,
@@ -21,6 +20,7 @@ import type {
   PersistenceItem,
   ProcessInfo,
   ReportFormat,
+  RevokeResult,
   SecurityCheck,
   SecurityOverview,
   SignatureCheckResult,
@@ -39,7 +39,7 @@ export const scanPermissions = () => invoke<AppPermission[]>("scan_permissions")
 export const listPermissions = () => invoke<AppPermission[]>("list_permissions");
 
 export const revokePermissionNow = (permissionId: number) =>
-  invoke<void>("revoke_permission_now", { permissionId });
+  invoke<RevokeResult>("revoke_permission_now", { permissionId });
 
 export const cleanOrphanPermission = (permissionId: number) =>
   invoke<void>("clean_orphan_permission", { permissionId });
@@ -71,6 +71,11 @@ export const getElevationStatus = () => invoke<boolean>("get_elevation_status");
 
 export const relaunchAsAdmin = () => invoke<void>("relaunch_as_admin");
 
+export const getAutoStartup = () => invoke<boolean>("get_auto_startup");
+
+export const setAutoStartup = (enabled: boolean) =>
+  invoke<boolean>("set_auto_startup", { enabled });
+
 export const getSecurityOverview = () =>
   invoke<SecurityOverview>("get_security_overview");
 
@@ -88,26 +93,23 @@ export const listApplications = () =>
 
 export const listProcesses = () => invoke<ProcessInfo[]>("list_processes");
 
+export const terminateProcess = (pid: number) =>
+  invoke<string>("terminate_process", { pid });
+
 export const getNetworkMonitorSnapshot = () =>
   invoke<NetworkMonitorSnapshot>("get_network_monitor_snapshot");
 
 export const listPersistenceItems = () =>
   invoke<PersistenceItem[]>("list_persistence_items");
 
-export const listFileBaselines = () =>
-  invoke<FileBaseline[]>("list_file_baselines");
-
-export const addFileBaseline = (path: string) =>
-  invoke<number>("add_file_baseline", { path });
-
-export const verifyFileBaselines = () =>
-  invoke<FileBaseline[]>("verify_file_baselines");
-
-export const removeFileBaseline = (id: number) =>
-  invoke<void>("remove_file_baseline", { id });
-
 export const getFirewallSnapshot = () =>
   invoke<FirewallSnapshot>("get_firewall_snapshot");
+
+export const setFirewallRuleEnabled = (ruleName: string, enabled: boolean) =>
+  invoke<void>("set_firewall_rule_enabled", { ruleName, enabled });
+
+export const deleteFirewallRule = (ruleName: string) =>
+  invoke<void>("delete_firewall_rule", { ruleName });
 
 export const listAiTools = () => invoke<AiToolEntry[]>("list_ai_tools");
 

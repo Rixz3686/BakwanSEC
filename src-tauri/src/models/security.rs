@@ -120,56 +120,6 @@ pub struct NetworkMonitorSnapshot {
     pub timestamp: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BaselineStatus {
-    Baseline,
-    Modified,
-    Missing,
-}
-
-impl BaselineStatus {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Baseline => "baseline",
-            Self::Modified => "modified",
-            Self::Missing => "missing",
-        }
-    }
-
-    pub fn from_db(s: &str) -> Result<Self, String> {
-        match s {
-            "baseline" => Ok(Self::Baseline),
-            "modified" => Ok(Self::Modified),
-            "missing" => Ok(Self::Missing),
-            other => Err(format!("unknown baseline status: {other}")),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileBaseline {
-    pub id: i64,
-    pub path: String,
-    pub sha256: String,
-    pub size_bytes: u64,
-    pub modified_at: String,
-    pub status: BaselineStatus,
-    pub last_hash: String,
-    pub last_checked_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewFileBaseline<'a> {
-    pub path: &'a str,
-    pub sha256: &'a str,
-    pub size_bytes: u64,
-    pub modified_at: &'a str,
-    pub status: BaselineStatus,
-    pub last_hash: &'a str,
-    pub checked_at: &'a str,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ManagedFirewallRule {
     pub id: i64,
@@ -358,7 +308,6 @@ pub struct SecurityOverview {
     pub critical_count: usize,
     pub unknown_count: usize,
     pub open_incidents_count: usize,
-    pub baselines_modified_count: usize,
     pub active_leases_count: usize,
     pub orphaned_permissions_count: usize,
     pub collectors: Vec<CollectorHealth>,

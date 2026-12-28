@@ -142,7 +142,6 @@ mod tests {
             critical_count: 0,
             unknown_count: 0,
             open_incidents_count: 0,
-            baselines_modified_count: 0,
             active_leases_count: 0,
             orphaned_permissions_count: 0,
             collectors: vec![],

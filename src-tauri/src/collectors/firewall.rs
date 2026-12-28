@@ -33,7 +33,9 @@ pub fn parse_firewall_rule(key_name: &str, raw: &str) -> FirewallRule {
                     };
                 }
                 "LPort" => local_port = v.to_string(),
+                "RPort" if local_port == "Any" => local_port = format!("R:{v}"),
                 "App" => app_path = v.to_string(),
+                "AppPkgId" | "Svc" if app_path.is_empty() => app_path = v.to_string(),
                 "Name" if !v.starts_with('@') => display_name = v.to_string(),
                 _ => {}
             }
@@ -142,12 +144,75 @@ pub fn rollback_managed_rule(db: &Database, id: i64) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+fn validate_rule_name(rule_name: &str) -> Result<String, String> {
+    let clean = rule_name.trim();
+    if clean.is_empty() {
+        return Err("rule name is required".to_string());
+    }
+    if clean.contains(['"', '\r', '\n']) {
+        return Err("invalid characters in rule name".to_string());
+    }
+    Ok(clean.to_string())
+}
+
+pub fn set_firewall_rule_enabled(rule_name: &str, enabled: bool) -> Result<(), String> {
+    let clean = validate_rule_name(rule_name)?;
+    let enable_arg = if enabled { "enable=yes" } else { "enable=no" };
+    let output = hidden_command("netsh")
+        .args([
+            "advfirewall",
+            "firewall",
+            "set",
+            "rule",
+            &format!("name={clean}"),
+            "new",
+            enable_arg,
+        ])
+        .output()
+        .map_err(|e| format!("failed to run netsh: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(format!(
+            "netsh failed (Run as Admin required for firewall changes): {} {}",
+            stdout.trim(),
+            stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+pub fn delete_firewall_rule(rule_name: &str) -> Result<(), String> {
+    let clean = validate_rule_name(rule_name)?;
+    let output = hidden_command("netsh")
+        .args([
+            "advfirewall",
+            "firewall",
+            "delete",
+            "rule",
+            &format!("name={clean}"),
+        ])
+        .output()
+        .map_err(|e| format!("failed to run netsh: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(format!(
+            "netsh delete failed (Run as Admin required for firewall changes): {} {}",
+            stdout.trim(),
+            stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
 pub fn collect_firewall_snapshot() -> FirewallSnapshot {
     let mut profiles = Vec::new();
-    let mut rules = Vec::new();
 
     #[cfg(windows)]
-    {
+    let rules = {
         for (label, subkey) in [
             ("Domain", r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\DomainProfile"),
             ("Private", r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile"),
@@ -162,18 +227,29 @@ pub fn collect_firewall_snapshot() -> FirewallSnapshot {
             });
         }
 
-        if let Some(rules_key) = open_key(
-            HKEY_LOCAL_MACHINE,
+        let mut raw_rules: Vec<(String, String)> = Vec::new();
+        for subkey in [
             r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules",
-        ) {
-            let raw_rules: Vec<(String, String)> =
-                enum_string_values(rules_key.0).into_iter().take(300).collect();
-            rules = raw_rules
-                .into_par_iter()
-                .map(|(k, raw)| parse_firewall_rule(&k, &raw))
-                .collect();
+            r"SOFTWARE\Policies\Microsoft\WindowsFirewall\FirewallRules",
+        ] {
+            if let Some(rules_key) = open_key(HKEY_LOCAL_MACHINE, subkey) {
+                raw_rules.extend(enum_string_values(rules_key.0));
+            }
         }
-    }
+        let mut parsed: Vec<FirewallRule> = raw_rules
+            .into_par_iter()
+            .map(|(k, raw)| parse_firewall_rule(&k, &raw))
+            .collect();
+        parsed.sort_by(|a, b| {
+            b.enabled
+                .cmp(&a.enabled)
+                .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        });
+        parsed
+    };
+
+    #[cfg(not(windows))]
+    let rules = Vec::new();
 
     FirewallSnapshot { profiles, rules }
 }

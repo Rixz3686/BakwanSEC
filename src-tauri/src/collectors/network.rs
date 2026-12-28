@@ -372,6 +372,19 @@ pub fn collect_network_monitor_snapshot() -> NetworkMonitorSnapshot {
     }
 }
 
+pub fn reset_network_cache() {
+    if let Some(lock) = PROCESS_STATE.get() {
+        if let Ok(mut sys) = lock.lock() {
+            *sys = System::new();
+        }
+    }
+    if let Some(lock) = NETWORKS_STATE.get() {
+        if let Ok(mut nets) = lock.lock() {
+            *nets = Networks::new();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,5 +408,25 @@ mod tests {
         assert!(!unk_local);
         assert_eq!(unk_label, "Unknown location");
         assert!(unk_lat.is_none() && unk_lon.is_none());
+    }
+
+    #[test]
+    fn reset_network_cache_clears_states_cleanly() {
+        let _ = collect_network_monitor_snapshot();
+        reset_network_cache();
+        if let Some(lock) = PROCESS_STATE.get() {
+            let sys = lock.lock().expect("lock network process state");
+            assert!(sys.processes().is_empty());
+        }
+        if let Some(lock) = NETWORKS_STATE.get() {
+            let nets = lock.lock().expect("lock networks state");
+            assert_eq!(nets.list().len(), 0);
+        }
+        let after = collect_network_monitor_snapshot();
+        assert!(!after.timestamp.is_empty());
+        if let Some(lock) = NETWORKS_STATE.get() {
+            let nets = lock.lock().expect("lock networks state after refresh");
+            assert!(!nets.list().is_empty());
+        }
     }
 }

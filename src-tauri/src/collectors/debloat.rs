@@ -779,22 +779,53 @@ fn record_reg_backup(backup: &mut DebloatBackupFile, hive: RegHiveKind, subkey: 
     });
 }
 
-fn remove_appx_packages(pkgs: &[&str], all_users: bool, backup: &mut DebloatBackupFile, logs: &mut Vec<String>) {
-    for pkg in pkgs {
-        let script = if all_users {
-            format!("Get-AppxPackage -AllUsers -Name '{pkg}' | Remove-AppxPackage -AllUsers -ErrorAction Stop")
+fn build_batch_appx_script(pending: &[(&str, bool)]) -> String {
+    let mut seen = HashSet::new();
+    let mut lines = vec!["$ErrorActionPreference = 'Stop'".to_string()];
+    for &(pkg, all_users) in pending {
+        if !seen.insert((pkg, all_users)) {
+            continue;
+        }
+        let escaped = pkg.replace('\'', "''");
+        let block = if all_users {
+            format!(
+                "try {{ $p = Get-AppxPackage -AllUsers -Name '{escaped}'; if ($p) {{ $p | Remove-AppxPackage -AllUsers -ErrorAction Stop; Write-Output 'OK|{escaped}' }} else {{ Write-Output 'SKIP|{escaped}' }} }} catch {{ Write-Output ('WARN|{escaped}|' + $_.Exception.Message) }}"
+            )
         } else {
-            format!("Get-AppxPackage -Name '{pkg}' | Remove-AppxPackage -ErrorAction Stop")
+            format!(
+                "try {{ $p = Get-AppxPackage -Name '{escaped}'; if ($p) {{ $p | Remove-AppxPackage -ErrorAction Stop; Write-Output 'OK|{escaped}' }} else {{ Write-Output 'SKIP|{escaped}' }} }} catch {{ Write-Output ('WARN|{escaped}|' + $_.Exception.Message) }}"
+            )
         };
-        match run_cmd("powershell", &["-NoProfile", "-Command", &script]) {
-            Ok((0, _)) => {
-                backup.removed_appx.push((*pkg).to_string());
-                logs.push(format!("[OK] Removed Appx: {pkg}"));
+        lines.push(block);
+    }
+    lines.join("; ")
+}
+
+fn flush_appx_removals(
+    pending: &[(&str, bool)],
+    backup: &mut DebloatBackupFile,
+    logs: &mut Vec<String>,
+) {
+    if pending.is_empty() {
+        return;
+    }
+    let script = build_batch_appx_script(pending);
+    match run_cmd("powershell", &["-NoProfile", "-Command", &script]) {
+        Ok((_code, out)) => {
+            for line in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                if let Some(pkg) = line.strip_prefix("OK|") {
+                    backup.removed_appx.push(pkg.to_string());
+                    logs.push(format!("[OK] Removed Appx: {pkg}"));
+                } else if let Some(pkg) = line.strip_prefix("SKIP|") {
+                    logs.push(format!("[SKIP] Appx {pkg}: not found or skipped"));
+                } else if let Some(rest) = line.strip_prefix("WARN|") {
+                    let (pkg, msg) = rest.split_once('|').unwrap_or((rest, "failed"));
+                    logs.push(format!("[WARN] Appx {pkg} failed: {msg}"));
+                }
             }
-            Ok((_, out)) => {
-                logs.push(format!("[SKIP] Appx {pkg}: {}", if out.is_empty() { "not found or skipped" } else { &out }));
-            }
-            Err(e) => logs.push(format!("[WARN] Appx {pkg} failed: {e}")),
+        }
+        Err(e) => {
+            logs.push(format!("[WARN] Batch Appx PowerShell execution failed: {e}"));
         }
     }
 }
@@ -833,6 +864,7 @@ pub fn apply_debloat_tweaks(
         tasks: Vec::new(),
         removed_appx: Vec::new(),
     };
+    let mut pending_appx: Vec<(&'static str, bool)> = Vec::new();
 
     for id in tweak_ids {
         let Some(spec) = TWEAK_SPECS.iter().find(|t| t.id == id) else {
@@ -876,12 +908,7 @@ pub fn apply_debloat_tweaks(
 
         match spec.id {
             "widgets" => {
-                remove_appx_packages(
-                    &["MicrosoftWindows.Client.WebExperience"],
-                    false,
-                    &mut backup,
-                    &mut logs,
-                );
+                pending_appx.push(("MicrosoftWindows.Client.WebExperience", false));
                 applied_count += 1;
             }
             "telemetry-tasks" => {
@@ -949,12 +976,18 @@ pub fn apply_debloat_tweaks(
                 logs.push("[OK] Reserved Storage disabled".to_string());
             }
             "safe-appx" => {
-                remove_appx_packages(SAFE_APPX, false, &mut backup, &mut logs);
+                for &pkg in SAFE_APPX {
+                    pending_appx.push((pkg, false));
+                }
                 applied_count += 1;
             }
             "xbox-debloat" => {
-                remove_appx_packages(XBOX_APPX, false, &mut backup, &mut logs);
-                remove_appx_packages(XBOX_ALL_USERS_APPX, true, &mut backup, &mut logs);
+                for &pkg in XBOX_APPX {
+                    pending_appx.push((pkg, false));
+                }
+                for &pkg in XBOX_ALL_USERS_APPX {
+                    pending_appx.push((pkg, true));
+                }
                 disable_services(XBOX_SERVICES, &mut backup, &mut logs);
                 applied_count += 1;
             }
@@ -985,6 +1018,8 @@ pub fn apply_debloat_tweaks(
             }
         }
     }
+
+    flush_appx_removals(&pending_appx, &mut backup, &mut logs);
 
     let mut backup_file = None;
     if !dry_run && (!backup.registry.is_empty() || !backup.services.is_empty() || !backup.tasks.is_empty() || !backup.removed_appx.is_empty()) {
@@ -1148,5 +1183,17 @@ mod tests {
         assert_eq!(list[0].entry_count, 1);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_appx_script_deduplicates_and_formats_all_users() {
+        let script = build_batch_appx_script(&[
+            ("Pkg.One", false),
+            ("Pkg.One", false),
+            ("Pkg.Xbox", true),
+        ]);
+        assert_eq!(script.matches("Pkg.One").count(), 4);
+        assert!(script.contains("-AllUsers -Name 'Pkg.Xbox'"));
+        assert!(script.contains("OK|Pkg.One"));
     }
 }

@@ -9,6 +9,7 @@ import type {
   PermissionLease,
   RevokeMode,
 } from "../types/permission";
+import type { RevokeResult } from "../types/security";
 
 interface DashboardProps {
   permissions: AppPermission[];
@@ -17,7 +18,7 @@ interface DashboardProps {
   defaultTtlMinutes: number;
   loading: boolean;
   error: string | null;
-  onRevokeNow: (id: number) => Promise<void>;
+  onRevokeNow: (id: number) => Promise<RevokeResult | void>;
   onToggleTrust: (id: number, trusted: boolean) => Promise<void>;
   onCreateLease: (id: number, mode: RevokeMode, minutes: number) => Promise<void>;
   onCancelLease: (leaseId: number) => Promise<void>;
@@ -52,6 +53,7 @@ export function Dashboard({
   const [leaseTarget, setLeaseTarget] = useState<AppPermission | null>(null);
   const [busyPermId, setBusyPermId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [revokeNote, setRevokeNote] = useState<string | null>(null);
 
   const leaseByPermId = useMemo(() => {
     const map = new Map<number, PermissionLease>();
@@ -127,11 +129,14 @@ export function Dashboard({
       .slice(0, 12);
   }, [logs, selectedApp]);
 
-  const runPermAction = async (permId: number, fn: () => Promise<void>) => {
+  const runPermAction = async (permId: number, fn: () => Promise<RevokeResult | void>) => {
     setBusyPermId(permId);
     setActionError(null);
     try {
-      await fn();
+      const res = await fn();
+      if (res && typeof res === "object" && "note" in res) {
+        setRevokeNote(res.note);
+      }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -192,6 +197,23 @@ export function Dashboard({
           style={{ background: "var(--status-critical-bg)", color: "var(--status-critical-text)" }}
         >
           {actionError}
+        </div>
+      )}
+
+      {revokeNote && (
+        <div
+          className="flex items-center justify-between gap-3 rounded-[8px] p-3 text-xs"
+          style={{ background: "var(--status-secure-bg)", color: "var(--status-secure-text)" }}
+        >
+          <span>{revokeNote}</span>
+          <button
+            type="button"
+            onClick={() => setRevokeNote(null)}
+            className="cursor-pointer opacity-80 hover:opacity-100"
+            aria-label="Dismiss status message"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
       )}
 

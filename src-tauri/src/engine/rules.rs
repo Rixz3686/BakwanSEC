@@ -1,14 +1,13 @@
 use crate::db::Database;
 use crate::models::security::{
-    AiToolEntry, BaselineStatus, CheckStatus, FileBaseline, Incident, IncidentConfidence,
-    IncidentSeverity, NewIncident, PersistenceItem, SecurityCheck,
+    AiToolEntry, CheckStatus, Incident, IncidentConfidence, IncidentSeverity, NewIncident,
+    PersistenceItem, SecurityCheck,
 };
 
 pub fn evaluate_incidents(
     db: &Database,
     checks: &[SecurityCheck],
     persistence: &[PersistenceItem],
-    baselines: &[FileBaseline],
     ai_tools: &[AiToolEntry],
 ) -> Result<Vec<Incident>, String> {
     for check in checks.iter().filter(|c| c.status == CheckStatus::Critical) {
@@ -20,24 +19,6 @@ pub fn evaluate_incidents(
             summary: check.explanation.clone(),
             evidence: format!("Observed: {} | Expected: {}", check.observed_value, check.expected_value),
             recommendation: check.recommendation.clone(),
-        })
-        .map_err(|e| e.to_string())?;
-    }
-
-    for base in baselines.iter().filter(|b| b.status != BaselineStatus::Baseline) {
-        let severity = if base.status == BaselineStatus::Missing {
-            IncidentSeverity::High
-        } else {
-            IncidentSeverity::Medium
-        };
-        db.upsert_open_incident(&NewIncident {
-            rule_id: format!("fim_{}", base.id),
-            title: format!("File Integrity Alert: {}", base.path),
-            severity,
-            confidence: IncidentConfidence::High,
-            summary: format!("Monitored file status changed to {}.", base.status.as_str()),
-            evidence: format!("Baseline SHA-256: {} | Current: {}", base.sha256, base.last_hash),
-            recommendation: "Inspect recent changes to this file and re-baseline only if expected.".to_string(),
         })
         .map_err(|e| e.to_string())?;
     }
@@ -94,9 +75,9 @@ mod tests {
             checked_at: "2026-12-27T10:00:00Z".into(),
         }];
 
-        let first = evaluate_incidents(&db, &checks, &[], &[], &[]).unwrap();
+        let first = evaluate_incidents(&db, &checks, &[], &[]).unwrap();
         assert_eq!(first.len(), 1);
-        let second = evaluate_incidents(&db, &checks, &[], &[], &[]).unwrap();
+        let second = evaluate_incidents(&db, &checks, &[], &[]).unwrap();
         assert_eq!(second.len(), 1);
     }
 }

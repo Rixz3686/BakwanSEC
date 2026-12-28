@@ -5,9 +5,8 @@ use crate::models::permission::{
     AppPermission, AppType, NewAppPermission, PermissionStatus, RegistryHive,
 };
 use crate::models::security::{
-    BaselineStatus, CheckStatus, CollectorHealth, FileBaseline, Incident, IncidentConfidence,
-    IncidentSeverity, IncidentStatus, ManagedFirewallRule, NewFileBaseline, NewIncident,
-    SecurityCheck,
+    CheckStatus, CollectorHealth, Incident, IncidentConfidence, IncidentSeverity, IncidentStatus,
+    ManagedFirewallRule, NewIncident, SecurityCheck,
 };
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Row};
@@ -424,93 +423,6 @@ impl Database {
         })
     }
 
-
-    pub fn upsert_file_baseline(&self, entry: &NewFileBaseline<'_>) -> Result<i64, DbError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO file_baselines (
-                    path, sha256, size_bytes, modified_at, status, last_hash, last_checked_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                ON CONFLICT(path) DO UPDATE SET
-                    sha256 = excluded.sha256,
-                    size_bytes = excluded.size_bytes,
-                    modified_at = excluded.modified_at,
-                    status = excluded.status,
-                    last_hash = excluded.last_hash,
-                    last_checked_at = excluded.last_checked_at",
-                params![
-                    entry.path,
-                    entry.sha256,
-                    entry.size_bytes as i64,
-                    entry.modified_at,
-                    entry.status.as_str(),
-                    entry.last_hash,
-                    entry.checked_at,
-                ],
-            )?;
-            let id: i64 = conn.query_row(
-                "SELECT id FROM file_baselines WHERE path = ?1",
-                params![entry.path],
-                |r| r.get(0),
-            )?;
-            Ok(id)
-        })
-    }
-
-    pub fn update_file_baseline_status(
-        &self,
-        id: i64,
-        status: BaselineStatus,
-        last_hash: &str,
-        checked_at: &str,
-    ) -> Result<(), DbError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "UPDATE file_baselines SET status = ?1, last_hash = ?2, last_checked_at = ?3 WHERE id = ?4",
-                params![status.as_str(), last_hash, checked_at, id],
-            )?;
-            Ok(())
-        })
-    }
-
-    pub fn list_file_baselines(&self) -> Result<Vec<FileBaseline>, DbError> {
-        self.with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT id, path, sha256, size_bytes, modified_at, status, last_hash, last_checked_at
-                 FROM file_baselines
-                 ORDER BY path ASC",
-            )?;
-            let rows = stmt.query_map([], |row| {
-                let status_str: String = row.get(5)?;
-                let size: i64 = row.get(3)?;
-                Ok(FileBaseline {
-                    id: row.get(0)?,
-                    path: row.get(1)?,
-                    sha256: row.get(2)?,
-                    size_bytes: size.max(0) as u64,
-                    modified_at: row.get(4)?,
-                    status: BaselineStatus::from_db(&status_str).map_err(|e| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            5,
-                            rusqlite::types::Type::Text,
-                            e.into(),
-                        )
-                    })?,
-                    last_hash: row.get(6)?,
-                    last_checked_at: row.get(7)?,
-                })
-            })?;
-            rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
-        })
-    }
-
-
-    pub fn delete_file_baseline(&self, id: i64) -> Result<(), DbError> {
-        self.with_conn(|conn| {
-            conn.execute("DELETE FROM file_baselines WHERE id = ?1", params![id])?;
-            Ok(())
-        })
-    }
 
     pub fn upsert_open_incident(&self, inc: &NewIncident) -> Result<i64, DbError> {
         let now = Utc::now().to_rfc3339();

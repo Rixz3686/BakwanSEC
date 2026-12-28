@@ -85,17 +85,9 @@ export interface NetworkMonitorSnapshot {
   timestamp: string;
 }
 
-export type BaselineStatus = "baseline" | "modified" | "missing";
-
-export interface FileBaseline {
-  id: number;
-  path: string;
-  sha256: string;
-  size_bytes: number;
-  modified_at: string;
-  status: BaselineStatus;
-  last_hash: string;
-  last_checked_at: string;
+export interface RevokeResult {
+  terminated_pids: number[];
+  note: string;
 }
 
 export interface PersistenceItem {
@@ -168,7 +160,6 @@ export interface SecurityOverview {
   critical_count: number;
   unknown_count: number;
   open_incidents_count: number;
-  baselines_modified_count: number;
   active_leases_count: number;
   orphaned_permissions_count: number;
   collectors: CollectorHealth[];

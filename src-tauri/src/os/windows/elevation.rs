@@ -37,13 +37,14 @@ pub fn relaunch_as_admin() -> Result<(), String> {
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
+    let params: Vec<u16> = "--elevated-relaunch\0".encode_utf16().collect();
 
     let hinst = unsafe {
         ShellExecuteW(
             None,
             PCWSTR(verb.as_ptr()),
             PCWSTR(file.as_ptr()),
-            PCWSTR::null(),
+            PCWSTR(params.as_ptr()),
             PCWSTR::null(),
             SW_SHOWNORMAL,
         )

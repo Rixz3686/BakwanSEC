@@ -37,6 +37,24 @@ fn build_tooltip_with_disks(disks: &Disks) -> String {
     format_tray_tooltip(&mem, &disk_list)
 }
 
+pub fn trim_current_process_working_set() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+        use windows::Win32::System::Threading::GetCurrentProcess;
+        let _ = EmptyWorkingSet(GetCurrentProcess());
+    }
+}
+
+pub fn trim_idle_memory(app: &AppHandle) {
+    crate::collectors::processes::reset_process_cache();
+    crate::collectors::network::reset_network_cache();
+    if let Some(state) = app.try_state::<AppState>() {
+        let _ = state.db.shrink_memory();
+    }
+    trim_current_process_working_set();
+}
+
 pub fn open_or_recreate_main_window(app: &AppHandle) -> tauri::Result<()> {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
@@ -54,6 +72,15 @@ pub fn open_or_recreate_main_window(app: &AppHandle) -> tauri::Result<()> {
         let win = tauri::WebviewWindowBuilder::from_config(app, cfg)?
             .data_directory(webview_dir)
             .build()?;
+        let app_handle = app.clone();
+        win.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                let handle = app_handle.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    trim_idle_memory(&handle);
+                });
+            }
+        });
         let _ = win.show();
         let _ = win.set_focus();
     }

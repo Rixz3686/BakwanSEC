@@ -32,7 +32,7 @@ impl Database {
         let conn = Connection::open(path)?;
         // journal_mode=WAL only applies to file-backed DBs; foreign_keys resets per connection.
         conn.execute_batch(
-            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 67108864; PRAGMA foreign_keys = ON;",
+            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 4194304; PRAGMA cache_size = -1024; PRAGMA foreign_keys = ON;",
         )?;
         conn.execute_batch(MIGRATION_001)?;
         conn.execute_batch(MIGRATION_002)?;
@@ -73,5 +73,41 @@ impl Database {
     {
         let guard = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
         f(&guard)
+    }
+
+    pub fn shrink_memory(&self) -> Result<(), DbError> {
+        self.with_conn(|conn| {
+            conn.execute_batch("PRAGMA shrink_memory;")?;
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_sets_low_memory_pragmas_and_shrink_memory_succeeds() {
+        let path = std::env::temp_dir().join(format!("bakwansec_db_mem_{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = Database::open(&path).expect("open temp db");
+
+        let (cache_size, mmap_size): (i64, i64) = db
+            .with_conn(|conn| {
+                let cs: i64 = conn.query_row("PRAGMA cache_size;", [], |r| r.get(0))?;
+                let ms: i64 = conn.query_row("PRAGMA mmap_size;", [], |r| r.get(0))?;
+                Ok((cs, ms))
+            })
+            .expect("query pragmas");
+
+        assert_eq!(cache_size, -1024);
+        assert!(mmap_size <= 4_194_304);
+        assert!(db.shrink_memory().is_ok());
+
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
     }
 }

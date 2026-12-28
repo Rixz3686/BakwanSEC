@@ -1,7 +1,6 @@
 pub mod ai_tools;
 pub mod cleaner;
 pub mod debloat;
-pub mod fim;
 pub mod firewall;
 pub mod inventory;
 pub mod memory;
@@ -240,6 +239,46 @@ pub(crate) mod winreg_util {
                 0,
                 REG_DWORD,
                 Some(&bytes),
+            )
+        };
+        if set_res.is_err() {
+            return Err(format!("RegSetValueExW failed for {subkey}\\{name}: {set_res:?}"));
+        }
+        Ok(())
+    }
+
+    pub fn write_string(root: HKEY, subkey: &str, name: &str, value: &str) -> Result<(), String> {
+        let subkey_w = to_wide(subkey);
+        let name_w = to_wide(name);
+        let val_w = to_wide(value);
+        let mut hkey = HKEY::default();
+        let create_res = unsafe {
+            RegCreateKeyExW(
+                root,
+                PCWSTR(subkey_w.as_ptr()),
+                0,
+                None,
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                None,
+                &mut hkey,
+                None,
+            )
+        };
+        if create_res.is_err() {
+            return Err(format!("RegCreateKeyExW failed for {subkey}: {create_res:?}"));
+        }
+        let _guard = RegKey(hkey);
+        let bytes = unsafe {
+            std::slice::from_raw_parts(val_w.as_ptr() as *const u8, val_w.len() * 2)
+        };
+        let set_res = unsafe {
+            RegSetValueExW(
+                hkey,
+                PCWSTR(name_w.as_ptr()),
+                0,
+                REG_SZ,
+                Some(bytes),
             )
         };
         if set_res.is_err() {

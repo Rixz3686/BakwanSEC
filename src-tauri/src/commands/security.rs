@@ -1,15 +1,14 @@
 use crate::collectors::{
-    ai_tools, fim, firewall, inventory, network, persistence, posture, processes, signature,
+    ai_tools, firewall, inventory, network, persistence, posture, processes, signature,
 };
 use crate::commands::AppState;
 use crate::db::Database;
 use crate::engine::{reports, rules};
 use crate::models::permission::PermissionStatus;
 use crate::models::security::{
-    AiToolEntry, BaselineStatus, CheckStatus, ExportResult, FileBaseline, FirewallSnapshot,
-    Incident, IncidentStatus, InstalledApp, ManagedFirewallRule, NetworkMonitorSnapshot,
-    PersistenceItem, ProcessInfo, ReportFormat, SecurityCheck, SecurityOverview,
-    SignatureCheckResult, SystemInventory,
+    AiToolEntry, CheckStatus, ExportResult, FirewallSnapshot, Incident, IncidentStatus,
+    InstalledApp, ManagedFirewallRule, NetworkMonitorSnapshot, PersistenceItem, ProcessInfo,
+    ReportFormat, SecurityCheck, SecurityOverview, SignatureCheckResult, SystemInventory,
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -26,7 +25,6 @@ fn build_security_overview(db: &Database) -> Result<SecurityOverview, String> {
 
     let inv = posture::collect_system_inventory();
     let incidents = db.list_incidents().map_err(|e| e.to_string())?;
-    let baselines = db.list_file_baselines().map_err(|e| e.to_string())?;
     let leases = db.list_active_leases().map_err(|e| e.to_string())?;
     let perms = db.list_permissions().map_err(|e| e.to_string())?;
     let collectors = db.list_collector_statuses().map_err(|e| e.to_string())?;
@@ -55,10 +53,6 @@ fn build_security_overview(db: &Database) -> Result<SecurityOverview, String> {
             .iter()
             .filter(|i| i.status != IncidentStatus::Resolved)
             .count(),
-        baselines_modified_count: baselines
-            .iter()
-            .filter(|b| b.status != BaselineStatus::Baseline)
-            .count(),
         active_leases_count: leases.len(),
         orphaned_permissions_count: perms
             .iter()
@@ -76,14 +70,12 @@ pub async fn scan_security_posture(
 ) -> Result<Vec<SecurityCheck>, String> {
     let db = Arc::clone(&state.db);
     let checks = tauri::async_runtime::spawn_blocking(move || {
-        let (checks, baselines_res, pers, tools) = std::thread::scope(|s| {
+        let (checks, pers, tools) = std::thread::scope(|s| {
             let h_checks = s.spawn(posture::collect_security_posture);
-            let h_baselines = s.spawn(|| fim::verify_all_baselines(db.as_ref()));
             let h_pers = s.spawn(persistence::collect_persistence);
             let h_tools = s.spawn(ai_tools::collect_ai_tools);
             (
                 h_checks.join().unwrap_or_default(),
-                h_baselines.join().unwrap_or_else(|_| Err("fim thread panicked".to_string())),
                 h_pers.join().unwrap_or_default(),
                 h_tools.join().unwrap_or_default(),
             )
@@ -93,13 +85,10 @@ pub async fn scan_security_posture(
             db.upsert_security_check(check).map_err(|e| e.to_string())?;
         }
         let _ = db.upsert_collector_status("posture", "ok", Some(&format!("{} checks", checks.len())));
-
-        let baselines = baselines_res?;
-        let _ = db.upsert_collector_status("fim", "ok", Some(&format!("{} baselines", baselines.len())));
         let _ = db.upsert_collector_status("persistence", "ok", Some(&format!("{} items", pers.len())));
         let _ = db.upsert_collector_status("ai_tools", "ok", Some(&format!("{} configs", tools.len())));
 
-        rules::evaluate_incidents(db.as_ref(), &checks, &pers, &baselines, &tools)?;
+        rules::evaluate_incidents(db.as_ref(), &checks, &pers, &tools)?;
         Ok::<Vec<SecurityCheck>, String>(checks)
     })
     .await
@@ -154,6 +143,13 @@ pub async fn list_processes(state: State<'_, AppState>) -> Result<Vec<ProcessInf
 }
 
 #[tauri::command]
+pub async fn terminate_process(pid: u32) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || processes::terminate_process(pid))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn get_network_monitor_snapshot(
     state: State<'_, AppState>,
 ) -> Result<NetworkMonitorSnapshot, String> {
@@ -186,38 +182,6 @@ pub async fn list_persistence_items(
 }
 
 #[tauri::command]
-pub fn list_file_baselines(state: State<'_, AppState>) -> Result<Vec<FileBaseline>, String> {
-    state.db.list_file_baselines().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn add_file_baseline(state: State<'_, AppState>, path: String) -> Result<i64, String> {
-    let db = Arc::clone(&state.db);
-    tauri::async_runtime::spawn_blocking(move || fim::add_or_update_baseline(db.as_ref(), &path))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn verify_file_baselines(
-    state: State<'_, AppState>,
-) -> Result<Vec<FileBaseline>, String> {
-    let db = Arc::clone(&state.db);
-    tauri::async_runtime::spawn_blocking(move || {
-        let baselines = fim::verify_all_baselines(db.as_ref())?;
-        let _ = db.upsert_collector_status("fim", "ok", Some(&format!("{} baselines", baselines.len())));
-        Ok(baselines)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub fn remove_file_baseline(state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    state.db.delete_file_baseline(id).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub async fn get_firewall_snapshot(state: State<'_, AppState>) -> Result<FirewallSnapshot, String> {
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
@@ -227,6 +191,22 @@ pub async fn get_firewall_snapshot(state: State<'_, AppState>) -> Result<Firewal
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_firewall_rule_enabled(rule_name: String, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        firewall::set_firewall_rule_enabled(&rule_name, enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn delete_firewall_rule(rule_name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || firewall::delete_firewall_rule(&rule_name))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

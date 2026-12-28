@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Database, ExternalLink, ShieldCheck, User } from "lucide-react";
+import { getAutoStartup, setAutoStartup } from "../lib/tauri";
 import type { AppSettings } from "../types/permission";
 
 interface SettingsProps {
@@ -21,10 +22,32 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [autoStartup, setAutoStartupState] = useState(false);
+  const [startupBusy, setStartupBusy] = useState(false);
 
   useEffect(() => {
     if (settings) setForm(settings);
   }, [settings]);
+
+  useEffect(() => {
+    getAutoStartup()
+      .then(setAutoStartupState)
+      .catch(() => {});
+  }, []);
+
+  const handleToggleAutoStartup = async () => {
+    setStartupBusy(true);
+    setSaveError(null);
+    try {
+      const next = await setAutoStartup(!autoStartup);
+      setAutoStartupState(next);
+      setStatusMsg(next ? "Auto startup on boot enabled." : "Auto startup on boot disabled.");
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStartupBusy(false);
+    }
+  };
 
   const isDirty =
     settings !== null &&
@@ -195,6 +218,45 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
             </button>
           </div>
           </div>
+
+          <div
+            className="space-y-4 border-t pt-5"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <div>
+              <h2 className="text-sm font-semibold">System & Startup</h2>
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                Automatic launch behavior when signing in to Windows.
+              </p>
+            </div>
+
+            <div className="inset-box flex min-h-[44px] items-center justify-between gap-4 p-3">
+              <div>
+                <div className="text-sm">Launch BakwanSEC on Windows startup</div>
+                <div className="text-xs" style={{ color: "var(--text-muted)" }}>
+                  Registers HKCU Run entry so background protection starts on boot.
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                disabled={startupBusy}
+                aria-checked={autoStartup}
+                aria-label="Launch BakwanSEC on Windows startup"
+                onClick={handleToggleAutoStartup}
+                className="relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50"
+                style={{
+                  background: autoStartup ? "var(--accent)" : "var(--border-strong)",
+                }}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+                    autoStartup ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
         </div>
 
         <div
@@ -257,7 +319,7 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
                 borderRadius: "var(--radius-badge)",
               }}
             >
-              v0.2.0
+              v1.0.0
             </span>
           </div>
 
@@ -296,7 +358,7 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
               <div className="text-xs" style={{ color: "var(--text-muted)" }}>
                 Version
               </div>
-              <div className="mt-0.5 font-mono font-semibold">0.2.0</div>
+              <div className="mt-0.5 font-mono font-semibold">1.0.0</div>
             </div>
             <div className="inset-box p-2.5">
               <div className="text-xs" style={{ color: "var(--text-muted)" }}>

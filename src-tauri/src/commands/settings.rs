@@ -2,6 +2,57 @@ use crate::commands::AppState;
 use crate::models::audit_log::AppSettings;
 use tauri::{AppHandle, Manager, State};
 
+#[cfg(windows)]
+const STARTUP_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const STARTUP_VALUE_NAME: &str = "BakwanSEC";
+
+#[tauri::command]
+pub fn get_auto_startup() -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use crate::collectors::winreg_util::{open_key, read_string};
+        use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+
+        let enabled = open_key(HKEY_CURRENT_USER, STARTUP_RUN_KEY)
+            .and_then(|k| read_string(k.0, STARTUP_VALUE_NAME))
+            .is_some_and(|v| !v.trim().is_empty());
+        Ok(enabled)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(false)
+    }
+}
+
+#[cfg(windows)]
+fn format_startup_command(exe: &std::path::Path) -> String {
+    format!("\"{}\" --minimized", exe.display())
+}
+
+#[tauri::command]
+pub fn set_auto_startup(enabled: bool) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use crate::collectors::winreg_util::{delete_value, write_string};
+        use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let cmd = format_startup_command(&exe);
+            write_string(HKEY_CURRENT_USER, STARTUP_RUN_KEY, STARTUP_VALUE_NAME, &cmd)?;
+        } else {
+            delete_value(HKEY_CURRENT_USER, STARTUP_RUN_KEY, STARTUP_VALUE_NAME)?;
+        }
+        Ok(enabled)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        Err("Auto startup is only supported on Windows".to_string())
+    }
+}
+
 #[tauri::command]
 pub fn get_elevation_status() -> bool {
     #[cfg(windows)]
@@ -18,9 +69,32 @@ pub fn get_elevation_status() -> bool {
 pub async fn relaunch_as_admin(app: AppHandle) -> Result<(), String> {
     #[cfg(windows)]
     {
-        tauri::async_runtime::spawn_blocking(crate::os::windows::elevation::relaunch_as_admin)
+        use crate::os::windows::single_instance::{acquire, SingleInstanceState};
+
+        if let Some(si) = app.try_state::<SingleInstanceState>() {
+            if let Ok(mut guard) = si.0.lock() {
+                guard.take();
+            }
+        }
+
+        let res = tauri::async_runtime::spawn_blocking(crate::os::windows::elevation::relaunch_as_admin)
             .await
-            .map_err(|e| e.to_string())??;
+            .map_err(|e| e.to_string())?;
+
+        if let Err(err) = res {
+            if let Some(si) = app.try_state::<SingleInstanceState>() {
+                if let Ok(mut guard) = si.0.lock() {
+                    if guard.is_none() {
+                        if let Ok(Some(new_guard)) = acquire(false) {
+                            new_guard.spawn_activation_listener(app.clone());
+                            *guard = Some(new_guard);
+                        }
+                    }
+                }
+            }
+            return Err(err);
+        }
+
         if let Some(win) = app.get_webview_window("main") {
             let _ = win.close();
         }
@@ -79,4 +153,15 @@ pub fn update_settings(state: State<'_, AppState>, settings: AppSettings) -> Res
         )
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_command_quotes_exe_and_passes_minimized_flag() {
+        let cmd = format_startup_command(std::path::Path::new(r"C:\Program Files\BakwanSEC\bakwansec.exe"));
+        assert_eq!(cmd, r#""C:\Program Files\BakwanSEC\bakwansec.exe" --minimized"#);
+    }
 }

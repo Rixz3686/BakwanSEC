@@ -43,7 +43,6 @@ interface OverviewProps {
 const COLLECTOR_META: Record<string, { label: string; tab: string }> = {
   ai_tools: { label: "AI Tools", tab: "ai_tools" },
   applications: { label: "Applications", tab: "applications" },
-  fim: { label: "File Integrity", tab: "fim" },
   firewall: { label: "Firewall", tab: "firewall" },
   network: { label: "Network", tab: "network" },
   persistence: { label: "Persistence", tab: "persistence" },

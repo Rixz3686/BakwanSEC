@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use sysinfo::Disks;
 
@@ -1172,10 +1173,10 @@ pub fn run_deep_clean_tasks_with_progress<F>(
     task_ids: &[String],
     project_cache_paths: &[String],
     is_admin: bool,
-    mut on_progress: F,
+    on_progress: F,
 ) -> DeepCleanRunReport
 where
-    F: FnMut(DeepCleanProgressEvent),
+    F: Fn(DeepCleanProgressEvent) + Sync,
 {
     let standard_ids: Vec<&String> = task_ids
         .iter()
@@ -1184,31 +1185,74 @@ where
     let has_project_cache = !project_cache_paths.is_empty();
     let total_tasks = standard_ids.len() + usize::from(has_project_cache);
 
-    let mut results = Vec::new();
-    let mut total_freed_bytes = 0u64;
+    let (parallel_ids, sequential_ids): (Vec<&String>, Vec<&String>) = standard_ids
+        .into_iter()
+        .partition(|id| {
+            matches!(
+                id.as_str(),
+                "temp"
+                    | "prefetch"
+                    | "dumps"
+                    | "logs"
+                    | "browser"
+                    | "store"
+                    | "sysfiles"
+                    | "dns"
+                    | "recycle"
+            )
+        });
 
-    for (idx, id) in standard_ids.iter().enumerate() {
-        let current_index = idx + 1;
+    let completed_count = AtomicUsize::new(0);
+    let freed_acc = AtomicU64::new(0);
+    let mut results = Vec::with_capacity(total_tasks);
+
+    if !parallel_ids.is_empty() {
+        let par_results: Vec<CleanTaskResult> = parallel_ids
+            .par_iter()
+            .map(|id| {
+                let res = execute_single_task(id, is_admin);
+                let done_idx = completed_count.fetch_add(1, Ordering::SeqCst) + 1;
+                let total_now = freed_acc.fetch_add(res.freed_bytes, Ordering::SeqCst) + res.freed_bytes;
+                on_progress(DeepCleanProgressEvent {
+                    current_index: done_idx,
+                    total_tasks,
+                    current_task_id: (*id).clone(),
+                    phase: "completed".to_string(),
+                    completed_result: Some(res.clone()),
+                    total_freed_bytes: total_now,
+                });
+                res
+            })
+            .collect();
+        results.extend(par_results);
+    }
+
+    for id in sequential_ids {
+        let next_idx = completed_count.load(Ordering::SeqCst) + 1;
+        let current_freed = freed_acc.load(Ordering::SeqCst);
         on_progress(DeepCleanProgressEvent {
-            current_index,
+            current_index: next_idx,
             total_tasks,
-            current_task_id: (*id).clone(),
+            current_task_id: id.clone(),
             phase: "running".to_string(),
             completed_result: None,
-            total_freed_bytes,
+            total_freed_bytes: current_freed,
         });
         let res = execute_single_task(id, is_admin);
-        total_freed_bytes = total_freed_bytes.saturating_add(res.freed_bytes);
+        let done_idx = completed_count.fetch_add(1, Ordering::SeqCst) + 1;
+        let total_now = freed_acc.fetch_add(res.freed_bytes, Ordering::SeqCst) + res.freed_bytes;
         on_progress(DeepCleanProgressEvent {
-            current_index,
+            current_index: done_idx,
             total_tasks,
-            current_task_id: (*id).clone(),
+            current_task_id: id.clone(),
             phase: "completed".to_string(),
             completed_result: Some(res.clone()),
-            total_freed_bytes,
+            total_freed_bytes: total_now,
         });
         results.push(res);
     }
+
+    let mut total_freed_bytes = freed_acc.load(Ordering::SeqCst);
 
     if has_project_cache {
         let current_index = total_tasks;
