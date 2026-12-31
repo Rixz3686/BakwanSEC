@@ -1,17 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
 import type { FindingDetail } from "../components/DetailDrawer";
 import { StatusBadge } from "../components/StatusBadge";
+import { subscribeCacheClear } from "../lib/cache";
 import { listIncidents, updateIncidentStatus } from "../lib/tauri";
 import type { Incident, IncidentStatus } from "../types/security";
 
 interface IncidentsProps {
   onOpenFinding: (finding: FindingDetail) => void;
+  onChanged?: () => void;
 }
 
 type IncidentFilter = "all" | IncidentStatus;
 
-export function Incidents({ onOpenFinding }: IncidentsProps) {
+export function Incidents({ onOpenFinding, onChanged }: IncidentsProps) {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [filter, setFilter] = useState<IncidentFilter>("all");
   const [query, setQuery] = useState("");
@@ -19,25 +21,29 @@ export function Incidents({ onOpenFinding }: IncidentsProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = () => {
-    setLoading(true);
+  const load = useCallback((silent = false) => {
+    if (!silent) setLoading(true);
     listIncidents()
       .then((data) => {
         setIncidents(data);
         setError(null);
       })
       .catch((err) => setError(err instanceof Error ? err.message : String(err)))
-      .finally(() => setLoading(false));
-  };
+      .finally(() => {
+        if (!silent) setLoading(false);
+      });
+  }, []);
 
   useEffect(() => {
-    load();
-  }, []);
+    load(false);
+    return subscribeCacheClear(() => load(true));
+  }, [load]);
 
   const setStatus = async (id: number, status: IncidentStatus) => {
     try {
       await updateIncidentStatus(id, status);
-      load();
+      load(true);
+      onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }

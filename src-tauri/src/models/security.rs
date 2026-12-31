@@ -90,6 +90,7 @@ pub struct ProcessInfo {
     pub cmd_line: String,
     pub memory_mb: u64,
     pub cpu_percent: f32,
+    pub thread_count: u32,
     pub start_time: u64,
 }
 
@@ -141,10 +142,16 @@ pub struct SignatureCheckResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersistenceItem {
+    pub id: String,
     pub mechanism: String,
     pub name: String,
     pub command: String,
     pub scope: String,
+    pub enabled: bool,
+    pub impact: String,
+    pub publisher: String,
+    pub location_label: String,
+    pub target_path: Option<String>,
     pub risk_level: String,
     pub risk_reason: Option<String>,
 }

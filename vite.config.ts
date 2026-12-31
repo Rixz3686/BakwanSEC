@@ -5,6 +5,16 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "react-vendor": ["react", "react-dom"],
+          "lucide-icons": ["lucide-react"],
+        },
+      },
+    },
+  },
   server: {
     port: 1420,
     strictPort: true,

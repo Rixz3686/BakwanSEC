@@ -15,6 +15,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import type { RemediationPreview } from "../components/RemediationModal";
+import { NetworkToolsPanel } from "../components/NetworkToolsPanel";
 import {
   applyManagedFirewallRule,
   getNetworkMonitorSnapshot,
@@ -25,6 +26,7 @@ import { getWorldCountryPaths, MAP_H, MAP_W, projectEquirect } from "../lib/worl
 import type { ManagedFirewallRule, NetworkConnection } from "../types/security";
 
 interface NetworkProps {
+  active?: boolean;
   onRequestRemediation: (preview: RemediationPreview) => void;
   onToast: (msg: string) => void;
 }
@@ -103,7 +105,8 @@ function clusterLabelOffset(cl: MapCluster): { dx: number; dy: number; anchor: "
   return { dx: 0, dy: 17, anchor: "middle" };
 }
 
-export function Network({ onRequestRemediation, onToast }: NetworkProps) {
+export function Network({ active = true, onRequestRemediation, onToast }: NetworkProps) {
+  const [viewMode, setViewMode] = useState<"monitor" | "tools">("monitor");
   const [trackedMap, setTrackedMap] = useState<Map<string, TrackedEndpoint>>(new Map());
   const [managedRules, setManagedRules] = useState<ManagedFirewallRule[]>([]);
   const [trafficSamples, setTrafficSamples] = useState<TrafficSample[]>([]);
@@ -233,7 +236,7 @@ export function Network({ onRequestRemediation, onToast }: NetworkProps) {
   }, [refresh]);
 
   useEffect(() => {
-    if (!livePolling) return;
+    if (!active || !livePolling) return;
     const id = window.setInterval(() => {
       if (!document.hidden) refresh();
     }, 3000);
@@ -245,7 +248,7 @@ export function Network({ onRequestRemediation, onToast }: NetworkProps) {
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [livePolling, refresh]);
+  }, [active, livePolling, refresh]);
 
   const blockedRulesByApp = useMemo(() => {
     const map = new Map<string, ManagedFirewallRule>();
@@ -465,6 +468,33 @@ export function Network({ onRequestRemediation, onToast }: NetworkProps) {
 
   return (
     <div className="flex h-[calc(100vh-96px)] min-h-[600px] flex-col gap-3">
+      <div className="flex shrink-0 items-center justify-between">
+        <div className="segmented-track" role="tablist" aria-label="Network views">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "monitor"}
+            onClick={() => setViewMode("monitor")}
+            className={`segmented-btn ${viewMode === "monitor" ? "segmented-btn-active" : ""}`}
+          >
+            Live Connections
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "tools"}
+            onClick={() => setViewMode("tools")}
+            className={`segmented-btn ${viewMode === "tools" ? "segmented-btn-active" : ""}`}
+          >
+            DNS & Network Tools
+          </button>
+        </div>
+      </div>
+
+      {viewMode === "tools" ? (
+        <NetworkToolsPanel onRequestRemediation={onRequestRemediation} onToast={onToast} />
+      ) : (
+        <>
       <section className="surface-card flex shrink-0 flex-wrap items-center justify-between gap-2.5 p-3">
         <div className="flex flex-wrap items-center gap-2">
           {(
@@ -1050,6 +1080,8 @@ export function Network({ onRequestRemediation, onToast }: NetworkProps) {
           <span style={{ color: "#4ade80" }}>Sent {formatTraffic(sessionTx)}</span>
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }

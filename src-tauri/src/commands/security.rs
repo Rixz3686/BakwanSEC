@@ -324,3 +324,59 @@ pub async fn verify_file_signature(path: String) -> Result<SignatureCheckResult,
         .await
         .map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+pub async fn toggle_startup_item(item: PersistenceItem, enable: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || persistence::toggle_startup_item(&item, enable))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn delete_startup_item(item: PersistenceItem) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || persistence::delete_startup_item(&item))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn add_startup_item(name: String, command: String, scope: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || persistence::add_startup_item(&name, &command, &scope))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn open_item_location(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || persistence::open_item_location(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn run_defender_quick_scan() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(posture::run_defender_quick_scan)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn update_defender_signatures() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(posture::update_defender_signatures)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn open_windows_security() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(posture::open_windows_security)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn open_security_uri(uri_key: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || posture::open_security_uri(&uri_key))
+        .await
+        .map_err(|e| e.to_string())?
+}

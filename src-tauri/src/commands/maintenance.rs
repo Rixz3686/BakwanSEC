@@ -2,9 +2,16 @@ use crate::collectors::cleaner::{
     self, DeepCleanOverview, DeepCleanRunReport, ProjectCacheEntry,
 };
 use crate::collectors::debloat::{self, DebloatRunResult, DebloatSnapshot};
+use crate::collectors::device::{self, DeviceDetails, DriverBackupResult, LiveSystemMetrics};
 use crate::collectors::memory::{
     self, MemoryAutoConfig, MemoryCleanReport, MemorySnapshot,
 };
+use crate::collectors::network_tools::{self, NetworkToolsSnapshot};
+use crate::collectors::optimize::{self, OptimizeControlsSnapshot};
+use crate::collectors::policies::{self, PolicyEntry, PolicyRemoveResult};
+use crate::collectors::repair::{self, RepairStepResult};
+use crate::collectors::services::{self, WindowsServiceInfo};
+use crate::collectors::system_tweaks::{self, SystemTweakItem};
 use crate::commands::AppState;
 use crate::models::audit_log::{AuditAction, NewAuditLog};
 use crate::os::windows::elevation::is_elevated;
@@ -203,6 +210,197 @@ pub async fn update_memory_auto_config(
 ) -> Result<MemoryAutoConfig, String> {
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || memory::save_auto_config(db.as_ref(), &config))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_network_tools_snapshot() -> Result<NetworkToolsSnapshot, String> {
+    let admin = is_elevated();
+    tauri::async_runtime::spawn_blocking(move || network_tools::get_network_tools_snapshot(admin))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_adapter_dns(
+    adapter_name: String,
+    ipv4: Vec<String>,
+    ipv6: Vec<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        network_tools::set_adapter_dns(&adapter_name, ipv4, ipv6)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn reset_adapter_dns(adapter_name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || network_tools::reset_adapter_dns(&adapter_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn run_network_action(action: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || network_tools::run_network_action(&action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn toggle_network_tweak(tweak_id: String, enable: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || network_tools::toggle_network_tweak(&tweak_id, enable))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn list_windows_services() -> Result<Vec<WindowsServiceInfo>, String> {
+    tauri::async_runtime::spawn_blocking(services::list_windows_services)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn control_windows_service(name: String, action: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || services::control_windows_service(&name, &action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_service_startup_type(
+    name: String,
+    startup_type: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        services::set_service_startup_type(&name, &startup_type)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn list_windows_policies() -> Result<Vec<PolicyEntry>, String> {
+    tauri::async_runtime::spawn_blocking(policies::list_windows_policies)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn remove_windows_policies(
+    app: AppHandle,
+    items: Vec<PolicyEntry>,
+) -> Result<PolicyRemoveResult, String> {
+    let dir = debloat_backup_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || policies::remove_windows_policies(&dir, items))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn run_repair_step(step_id: String, repair_mode: bool) -> Result<RepairStepResult, String> {
+    tauri::async_runtime::spawn_blocking(move || repair::run_repair_step(&step_id, repair_mode))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn cancel_repair_operation() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(repair::cancel_repair_operation)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn launch_diagnostic_tool(tool_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || repair::launch_diagnostic_tool(&tool_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_device_details() -> Result<DeviceDetails, String> {
+    tauri::async_runtime::spawn_blocking(device::get_device_details)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_live_system_metrics() -> Result<LiveSystemMetrics, String> {
+    tauri::async_runtime::spawn_blocking(device::get_live_system_metrics)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn pick_folder_dialog() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(device::pick_folder_dialog)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn export_drivers_backup(destination_root: String) -> Result<DriverBackupResult, String> {
+    tauri::async_runtime::spawn_blocking(move || device::export_drivers_backup(&destination_root))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn list_system_tweaks(section: String) -> Result<Vec<SystemTweakItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || system_tweaks::list_system_tweaks(&section))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_system_tweak(id: String, enabled: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || system_tweaks::set_system_tweak(&id, enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn open_network_settings(target: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || network_tools::open_network_settings(&target))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_optimize_controls() -> Result<OptimizeControlsSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(optimize::get_optimize_controls)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_active_power_plan(guid: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || optimize::set_active_power_plan(&guid))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn add_ultimate_power_plan() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(optimize::add_ultimate_power_plan)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn create_custom_power_plan(base_guid: String, name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || optimize::create_custom_power_plan(&base_guid, &name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_windows_update_mode(mode: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || optimize::set_windows_update_mode(&mode))
         .await
         .map_err(|e| e.to_string())?
 }

@@ -1,21 +1,44 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   HelpCircle,
   RefreshCw,
   Search,
+  Shield,
 } from "lucide-react";
 import type { FindingDetail } from "../components/DetailDrawer";
 import { StatusBadge } from "../components/StatusBadge";
-import { listSecurityChecks, scanSecurityPosture } from "../lib/tauri";
+import { subscribeCacheClear } from "../lib/cache";
+import {
+  listSecurityChecks,
+  openSecurityUri,
+  openWindowsSecurity,
+  runDefenderQuickScan,
+  scanSecurityPosture,
+  updateDefenderSignatures,
+} from "../lib/tauri";
+
+const CHECK_URI_KEY: Record<string, string> = {
+  defender_rtp: "threatsettings",
+  defender_service: "threatsettings",
+  windows_firewall: "network",
+  windows_update_service: "windowsupdate",
+  smartscreen: "smartscreen",
+  uac_enabled: "uac",
+  tamper_protection: "threatsettings",
+  controlled_folder_access: "ransomware",
+  bitlocker: "bitlocker",
+};
 import type { CheckStatus, SecurityCheck } from "../types/security";
 
 interface PostureProps {
   onOpenFinding: (finding: FindingDetail) => void;
+  onToast?: (msg: string) => void;
 }
 
 function StatusGlyph({ status, size = "sm" }: { status: CheckStatus; size?: "sm" | "lg" }) {
@@ -32,7 +55,7 @@ function StatusGlyph({ status, size = "sm" }: { status: CheckStatus; size?: "sm"
   }
 }
 
-export function Posture({ onOpenFinding }: PostureProps) {
+export function Posture({ onOpenFinding, onToast }: PostureProps) {
   const [checks, setChecks] = useState<SecurityCheck[]>([]);
   const [mode, setMode] = useState<"attention" | "all">("all");
   const [query, setQuery] = useState("");
@@ -40,10 +63,11 @@ export function Posture({ onOpenFinding }: PostureProps) {
   const [showRec, setShowRec] = useState(true);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
+  const [actionBusy, setActionBusy] = useState<"scan" | "sig" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const data = await listSecurityChecks();
       const next = data.length === 0 ? await scanSecurityPosture() : data;
@@ -52,13 +76,14 @@ export function Posture({ onOpenFinding }: PostureProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    load();
-  }, []);
+    load(false);
+    return subscribeCacheClear(() => load(true));
+  }, [load]);
 
   const handleRescan = async () => {
     setScanning(true);
@@ -167,6 +192,53 @@ export function Posture({ onOpenFinding }: PostureProps) {
               className="pill-input w-56 pl-8 pr-3 text-xs focus:outline-none"
             />
           </div>
+
+          <button
+            type="button"
+            disabled={actionBusy !== null}
+            onClick={async () => {
+              setActionBusy("scan");
+              try {
+                onToast?.(await runDefenderQuickScan());
+              } catch (err) {
+                onToast?.(err instanceof Error ? err.message : String(err));
+              } finally {
+                setActionBusy(null);
+              }
+            }}
+            className="btn-secondary inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium disabled:opacity-50"
+          >
+            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{actionBusy === "scan" ? "Scanning..." : "Quick Scan"}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={actionBusy !== null}
+            onClick={async () => {
+              setActionBusy("sig");
+              try {
+                onToast?.(await updateDefenderSignatures());
+              } catch (err) {
+                onToast?.(err instanceof Error ? err.message : String(err));
+              } finally {
+                setActionBusy(null);
+              }
+            }}
+            className="btn-secondary inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${actionBusy === "sig" ? "animate-spin" : ""}`} aria-hidden="true" />
+            <span>{actionBusy === "sig" ? "Updating..." : "Update Signatures"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openWindowsSecurity().catch((err) => onToast?.(String(err)))}
+            className="btn-secondary inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium"
+          >
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Windows Security</span>
+          </button>
 
           <button
             type="button"
@@ -333,6 +405,20 @@ export function Posture({ onOpenFinding }: PostureProps) {
                 >
                   Full Evidence Drawer
                 </button>
+                {CHECK_URI_KEY[selected.check_id] && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSecurityUri(CHECK_URI_KEY[selected.check_id]).catch((err) =>
+                        onToast?.(String(err)),
+                      )
+                    }
+                    className="btn-secondary inline-flex h-[30px] cursor-pointer items-center gap-1.5 px-3.5 text-xs font-medium"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Open Windows Settings</span>
+                  </button>
+                )}
               </div>
             </div>
           )}

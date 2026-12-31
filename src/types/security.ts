@@ -57,6 +57,7 @@ export interface ProcessInfo {
   cmd_line: string;
   memory_mb: number;
   cpu_percent: number;
+  thread_count: number;
   start_time: number;
 }
 
@@ -91,10 +92,16 @@ export interface RevokeResult {
 }
 
 export interface PersistenceItem {
+  id: string;
   mechanism: string;
   name: string;
   command: string;
   scope: string;
+  enabled: boolean;
+  impact: string;
+  publisher: string;
+  location_label: string;
+  target_path: string | null;
   risk_level: string;
   risk_reason: string | null;
 }

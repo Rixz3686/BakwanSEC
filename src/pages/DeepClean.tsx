@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { RefreshCw } from "lucide-react";
 import type { RemediationPreview } from "../components/RemediationModal";
+import { formatGB } from "../lib/format";
 import {
   autoDetectProjectCaches,
   getDeepCleanOverview,
@@ -21,14 +22,6 @@ interface DeepCleanProps {
   isAdmin: boolean;
   onRequestRemediation: (preview: RemediationPreview) => void;
   onToast: (msg: string) => void;
-}
-
-function formatGB(bytes: number): string {
-  const gb = bytes / (1024 * 1024 * 1024);
-  return `${gb.toLocaleString("id-ID", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })} GB`;
 }
 
 function formatMB(bytes: number): string {
@@ -139,9 +132,14 @@ export function DeepClean({ isAdmin, onRequestRemediation, onToast }: DeepCleanP
   };
 
   const toggleCache = (path: string) => {
-    setSelectedCaches((prev) =>
-      prev.includes(path) ? prev.filter((x) => x !== path) : [...prev, path],
-    );
+    setSelectedCaches((prev) => {
+      const removing = prev.includes(path);
+      const next = removing ? prev.filter((x) => x !== path) : [...prev, path];
+      if (!removing && !selectedIds.includes("dev_project_cache")) {
+        setSelectedIds((ids) => (ids.includes("dev_project_cache") ? ids : [...ids, "dev_project_cache"]));
+      }
+      return next;
+    });
   };
 
   const handleAutoDetect = async () => {
@@ -257,8 +255,9 @@ export function DeepClean({ isAdmin, onRequestRemediation, onToast }: DeepCleanP
       if (!mountedRef.current) return;
       setLastReport(report);
       if (chosenCaches.length > 0) {
-        setSelectedCaches([]);
-        setDetectedCaches([]);
+        const cleanedSet = new Set(chosenCaches);
+        setSelectedCaches((prev) => prev.filter((p) => !cleanedSet.has(p)));
+        setDetectedCaches((prev) => prev.filter((i) => !cleanedSet.has(i.path)));
       }
       const updated = await load();
       if (updated && mountedRef.current) setAfterDrives(updated.drives);
@@ -274,21 +273,30 @@ export function DeepClean({ isAdmin, onRequestRemediation, onToast }: DeepCleanP
     }
   };
 
+  const standardTaskIds = useMemo(
+    () => selectedIds.filter((id) => id !== "dev_project_cache"),
+    [selectedIds],
+  );
+  const chosenProjectCaches = useMemo(
+    () => (selectedIds.includes("dev_project_cache") ? selectedCaches : []),
+    [selectedIds, selectedCaches],
+  );
+  const effectiveTotal = standardTaskIds.length + chosenProjectCaches.length;
+
   const handleStartCleaning = () => {
-    if (selectedIds.length === 0 || !overview) return;
-    const includesProjectCache = selectedIds.includes("dev_project_cache");
-    const chosenCaches = includesProjectCache ? selectedCaches : [];
+    if (effectiveTotal === 0 || !overview) return;
+    const snapshotIds = [...standardTaskIds];
+    const snapshotCaches = [...chosenProjectCaches];
     const needsAdmin = overview.tasks.some(
-      (t) => selectedIds.includes(t.id) && t.requires_admin,
+      (t) => snapshotIds.includes(t.id) && t.requires_admin,
     );
-    const snapshotIds = [...selectedIds];
     const snapshotDrives = overview.drives;
 
     onRequestRemediation({
-      title: `Start Cleaning (${snapshotIds.length} komponen)`,
-      targetResource: [...snapshotIds, ...chosenCaches.slice(0, 3)].join(", "),
+      title: `Start Cleaning (${effectiveTotal} item)`,
+      targetResource: [...snapshotIds, ...snapshotCaches.slice(0, 5)].join(", "),
       stateBefore: `Total free disk: ${formatGB(sumFreeBytes(snapshotDrives))}`,
-      stateAfter: "Membersihkan cache yang dipilih secara aman (file terkunci dilewati).",
+      stateAfter: "Membersihkan item & folder terpilih saja secara aman (file terkunci dilewati).",
       sideEffects:
         "Cache yang dihapus akan dibuat ulang saat dibutuhkan. Empty Recycle Bin, VSS, atau DISM bersifat permanen.",
       requiredPrivilege: needsAdmin
@@ -299,7 +307,26 @@ export function DeepClean({ isAdmin, onRequestRemediation, onToast }: DeepCleanP
       rollbackPlan:
         "Cache temporary, browser, dan package manager otomatis rebuild. Hindari memilih VSS/DISM/Recycle Bin bila perlu retensi.",
       onApprove: async () => {
-        void executeCleaning(snapshotIds, chosenCaches, snapshotDrives);
+        void executeCleaning(snapshotIds, snapshotCaches, snapshotDrives);
+      },
+    });
+  };
+
+  const handleCleanSelectedCachesOnly = () => {
+    if (selectedCaches.length === 0 || !overview) return;
+    const snapshotCaches = [...selectedCaches];
+    const snapshotDrives = overview.drives;
+
+    onRequestRemediation({
+      title: `Hapus ${snapshotCaches.length} Folder Cache Terpilih`,
+      targetResource: snapshotCaches.slice(0, 5).join(", "),
+      stateBefore: `Total free disk: ${formatGB(sumFreeBytes(snapshotDrives))}`,
+      stateAfter: `Menghapus ${snapshotCaches.length} folder cache project yang dicentang saja.`,
+      sideEffects: "Folder node_modules / target / build terpilih akan dihapus permanen (bisa di-install/build ulang).",
+      requiredPrivilege: "Standard User",
+      rollbackPlan: "Jalankan ulang package manager atau build tool project terkait.",
+      onApprove: async () => {
+        void executeCleaning([], snapshotCaches, snapshotDrives);
       },
     });
   };
@@ -333,9 +360,6 @@ export function DeepClean({ isAdmin, onRequestRemediation, onToast }: DeepCleanP
       >
         <div>
           <h2 className="text-xl font-bold tracking-tight">Windows Deep Cache Cleaner</h2>
-          <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
-            Pilih komponen cache yang ingin dibersihkan secara aman (lokal).
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span
@@ -410,7 +434,10 @@ export function DeepClean({ isAdmin, onRequestRemediation, onToast }: DeepCleanP
           <button
             type="button"
             disabled={cleaning}
-            onClick={() => setSelectedIds([])}
+            onClick={() => {
+              setSelectedIds([]);
+              setSelectedCaches([]);
+            }}
             className="btn-secondary min-h-[40px] cursor-pointer rounded-lg px-3.5 text-xs font-semibold"
           >
             Clear Selection
@@ -429,14 +456,14 @@ export function DeepClean({ isAdmin, onRequestRemediation, onToast }: DeepCleanP
           </button>
           <button
             type="button"
-            disabled={selectedIds.length === 0 || cleaning}
+            disabled={effectiveTotal === 0 || cleaning}
             onClick={handleStartCleaning}
             className="btn-primary min-h-[40px] cursor-pointer px-4 text-xs disabled:cursor-not-allowed disabled:opacity-55"
           >
             {cleaning
               ? "Cleaning..."
-              : selectedIds.length > 0
-                ? `Start Cleaning (${selectedIds.length})`
+              : effectiveTotal > 0
+                ? `Start Cleaning (${effectiveTotal})`
                 : "Start Cleaning"}
           </button>
         </div>
@@ -516,6 +543,14 @@ export function DeepClean({ isAdmin, onRequestRemediation, onToast }: DeepCleanP
                     className="btn-secondary cursor-pointer rounded px-2.5 py-1 text-xs"
                   >
                     Kosongkan
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cleaning || selectedCaches.length === 0}
+                    onClick={handleCleanSelectedCachesOnly}
+                    className="btn-primary cursor-pointer rounded px-2.5 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-55"
+                  >
+                    Hapus Terpilih ({selectedCaches.length})
                   </button>
                 </div>
               </div>

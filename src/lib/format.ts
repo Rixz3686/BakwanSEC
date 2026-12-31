@@ -94,3 +94,11 @@ export function formatTimeRemaining(expiresAt: string): string {
   const mins = totalMins % 60;
   return mins > 0 ? `${hours}h ${mins}m left` : `${hours}h left`;
 }
+
+export function formatGB(bytes: number, decimals = 2): string {
+  const gb = bytes / (1024 * 1024 * 1024);
+  return `${gb.toLocaleString("id-ID", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })} GB`;
+}

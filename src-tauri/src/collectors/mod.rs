@@ -1,14 +1,21 @@
 pub mod ai_tools;
 pub mod cleaner;
 pub mod debloat;
+pub mod device;
 pub mod firewall;
 pub mod inventory;
 pub mod memory;
 pub mod network;
+pub mod network_tools;
+pub mod optimize;
 pub mod persistence;
+pub mod policies;
 pub mod posture;
 pub mod processes;
+pub mod repair;
+pub mod services;
 pub mod signature;
+pub mod system_tweaks;
 
 /// Spawns a subprocess without flashing a console window on Windows.
 pub(crate) fn hidden_command(program: &str) -> std::process::Command {
@@ -41,8 +48,8 @@ pub(crate) mod winreg_util {
     use windows::Win32::Foundation::ERROR_NO_MORE_ITEMS;
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegEnumKeyExW, RegEnumValueW,
-        RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, KEY_READ, KEY_WRITE, REG_DWORD,
-        REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE,
+        RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, KEY_READ, KEY_WRITE, REG_BINARY,
+        REG_DWORD, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE,
     };
 
     pub struct RegKey(pub HKEY);
@@ -308,6 +315,77 @@ pub(crate) mod winreg_util {
         if del_res.is_err() {
             // Value may already be absent; treat as benign during revert.
             return Ok(());
+        }
+        Ok(())
+    }
+
+    pub fn read_binary(hkey: HKEY, name: &str) -> Option<Vec<u8>> {
+        let name_w = to_wide(name);
+        let mut reg_type = REG_VALUE_TYPE::default();
+        let mut size = 0u32;
+        let res = unsafe {
+            RegQueryValueExW(
+                hkey,
+                PCWSTR(name_w.as_ptr()),
+                None,
+                Some(&mut reg_type),
+                None,
+                Some(&mut size),
+            )
+        };
+        if res.is_err() || reg_type != REG_BINARY || size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        let res2 = unsafe {
+            RegQueryValueExW(
+                hkey,
+                PCWSTR(name_w.as_ptr()),
+                None,
+                Some(&mut reg_type),
+                Some(buf.as_mut_ptr()),
+                Some(&mut size),
+            )
+        };
+        if res2.is_err() {
+            return None;
+        }
+        buf.truncate(size as usize);
+        Some(buf)
+    }
+
+    pub fn write_binary(root: HKEY, subkey: &str, name: &str, data: &[u8]) -> Result<(), String> {
+        let subkey_w = to_wide(subkey);
+        let name_w = to_wide(name);
+        let mut hkey = HKEY::default();
+        let create_res = unsafe {
+            RegCreateKeyExW(
+                root,
+                PCWSTR(subkey_w.as_ptr()),
+                0,
+                None,
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                None,
+                &mut hkey,
+                None,
+            )
+        };
+        if create_res.is_err() {
+            return Err(format!("RegCreateKeyExW failed for {subkey}: {create_res:?}"));
+        }
+        let _guard = RegKey(hkey);
+        let set_res = unsafe {
+            RegSetValueExW(
+                hkey,
+                PCWSTR(name_w.as_ptr()),
+                0,
+                REG_BINARY,
+                Some(data),
+            )
+        };
+        if set_res.is_err() {
+            return Err(format!("RegSetValueExW failed for {subkey}\\{name}: {set_res:?}"));
         }
         Ok(())
     }
