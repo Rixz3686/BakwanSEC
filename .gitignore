@@ -22,14 +22,3 @@ src-tauri/gen/
 *.sqlite3
 *.log
 *.local
-
-# OS & local design artifacts
-.DS_Store
-Thumbs.db
-reference/
-bakwanSEC.md
-BakwanSEC-Architecture.md
-bakwansec_ai_agent_system_prompt.md
-bakwansec_desktop_ui_ux_prototype.html
-bakwansec_ui_ux_ai_agent_prompt.md
-design (1).md
