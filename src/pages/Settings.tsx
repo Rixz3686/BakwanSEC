@@ -290,7 +290,7 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
                 borderRadius: "var(--radius-badge)",
               }}
             >
-              v1.1.0
+              v1.1.1
             </span>
           </div>
 
@@ -329,7 +329,7 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
               <div className="text-xs" style={{ color: "var(--text-muted)" }}>
                 Version
               </div>
-              <div className="mt-0.5 font-mono font-semibold">1.1.0</div>
+              <div className="mt-0.5 font-mono font-semibold">1.1.1</div>
             </div>
             <div className="inset-box p-2.5">
               <div className="text-xs" style={{ color: "var(--text-muted)" }}>
