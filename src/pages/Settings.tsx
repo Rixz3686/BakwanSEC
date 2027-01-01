@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { Database, ExternalLink, ShieldCheck, User } from "lucide-react";
 import { getAutoStartup, setAutoStartup } from "../lib/tauri";
 import { ToggleSwitch } from "../components/ToggleSwitch";
@@ -21,6 +22,12 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
     orphan_scan_interval_hours: 24,
   });
   const [saving, setSaving] = useState(false);
+  const [appVersion, setAppVersion] = useState("");
+
+  useEffect(() => {
+    getVersion().then(setAppVersion).catch(() => setAppVersion(""));
+  }, []);
+
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [autoStartup, setAutoStartupState] = useState(false);
@@ -290,7 +297,7 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
                 borderRadius: "var(--radius-badge)",
               }}
             >
-              v1.1.1
+              v{appVersion}
             </span>
           </div>
 
@@ -329,7 +336,7 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
               <div className="text-xs" style={{ color: "var(--text-muted)" }}>
                 Version
               </div>
-              <div className="mt-0.5 font-mono font-semibold">1.1.1</div>
+              <div className="mt-0.5 font-mono font-semibold">{appVersion}</div>
             </div>
             <div className="inset-box p-2.5">
               <div className="text-xs" style={{ color: "var(--text-muted)" }}>
