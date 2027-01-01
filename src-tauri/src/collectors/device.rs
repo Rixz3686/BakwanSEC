@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use sysinfo::{Disks, Networks, System};
 
 #[cfg(windows)]
-use crate::collectors::run_hidden_cmd;
+use crate::collectors::{hidden_command, run_hidden_cmd};
 #[cfg(windows)]
 use crate::collectors::winreg_util::{open_key, read_dword, read_string};
 #[cfg(windows)]
@@ -401,19 +401,20 @@ pub fn pick_folder_dialog() -> Result<Option<String>, String> {
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
 $dlg.Description = 'Select folder for driver backup'
-$dlg.UseDescriptionForTitle = $true
 if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   Write-Output $dlg.SelectedPath
 }
 "#;
-    let (code, out) = run_hidden_cmd(
-        "powershell.exe",
-        &["-NoProfile", "-STA", "-NonInteractive", "-Command", ps],
-    )?;
-    if code != 0 {
-        return Err(format!("Folder picker failed: {out}"));
+    let output = hidden_command("powershell.exe")
+        .args(["-NoProfile", "-STA", "-NonInteractive", "-Command", ps])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Folder picker failed: {}", stderr.trim()));
     }
-    let trimmed = out.trim();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let trimmed = stdout.trim();
     if trimmed.is_empty() {
         Ok(None)
     } else {
