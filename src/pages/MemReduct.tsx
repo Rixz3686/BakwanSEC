@@ -15,6 +15,7 @@ import type {
 
 interface MemReductProps {
   isAdmin: boolean;
+  active?: boolean;
   onRelaunchAdmin: () => void;
   onToast: (msg: string) => void;
 }
@@ -43,7 +44,7 @@ function formatBytes(bytes: number): string {
   return `${mb.toFixed(1)} MB`;
 }
 
-export function MemReduct({ isAdmin, onRelaunchAdmin, onToast }: MemReductProps) {
+export function MemReduct({ isAdmin, active = true, onRelaunchAdmin, onToast }: MemReductProps) {
   const [snap, setSnap] = useState<MemorySnapshot | null>(null);
   const [selectedAreas, setSelectedAreas] = useState<string[]>(RECOMMENDED_AREAS);
   const [autoConfig, setAutoConfig] = useState<MemoryAutoConfig>({
@@ -91,13 +92,6 @@ export function MemReduct({ isAdmin, onRelaunchAdmin, onToast }: MemReductProps)
     mountedRef.current = true;
     let disposed = false;
     refresh();
-    const id = window.setInterval(() => {
-      if (!document.hidden) refresh();
-    }, 2000);
-    const onVis = () => {
-      if (!document.hidden) refresh();
-    };
-    document.addEventListener("visibilitychange", onVis);
     const unlistenPromise = listen<MemoryCleanReport>("memory-cleaned", (event) => {
       if (!disposed && event.payload) {
         setLastReport(event.payload);
@@ -107,11 +101,24 @@ export function MemReduct({ isAdmin, onRelaunchAdmin, onToast }: MemReductProps)
     return () => {
       disposed = true;
       mountedRef.current = false;
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVis);
       unlistenPromise.then((unlisten) => unlisten());
     };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!active) return;
+    const id = window.setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 2000);
+    const onVis = () => {
+      if (!document.hidden) refresh();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [active, refresh]);
 
   const toggleArea = (id: string) => {
     setSelectedAreas((prev) =>

@@ -5,7 +5,7 @@
 <h1 align="center">BakwanSEC</h1>
 
 <p align="center">
-  <strong>Local-First Windows Security, Privacy & System Optimization Suite (v1.0.0)</strong><br/>
+  <strong>Local-First Windows Security, Privacy & System Optimization Suite (v1.1.1)</strong><br/>
   Built with Tauri v2, Rust, React, TypeScript, Tailwind CSS v4, and SQLite. Zero telemetry.
 </p>
 

@@ -1,13 +1,17 @@
-import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   Activity,
   AlertTriangle,
   Bot,
+  Cog,
+  FileCheck2,
   FileText,
   Flame,
+  Gauge,
   Globe,
   HardDrive,
+  Laptop,
   Lock,
   MemoryStick,
   Moon,
@@ -17,12 +21,15 @@ import {
   Settings as SettingsIcon,
   Shield,
   ShieldCheck,
+  Sliders,
   SlidersHorizontal,
   Sun,
   Terminal,
   Trash2,
+  Wrench,
 } from "lucide-react";
 import { DetailDrawer, type FindingDetail } from "./components/DetailDrawer";
+import { SystemTweaksPanel } from "./components/SystemTweaksPanel";
 import { RemediationModal, type RemediationPreview } from "./components/RemediationModal";
 import {
   cancelLease,
@@ -35,6 +42,7 @@ import {
   listAuditLogs,
   listIncidents,
   listPermissions,
+  prefetchTabData,
   relaunchAsAdmin,
   revokePermissionNow,
   scanPermissions,
@@ -42,6 +50,7 @@ import {
   setPermissionTrusted,
   updateSettings,
 } from "./lib/tauri";
+import { clearAllCache } from "./lib/cache";
 import type {
   AppPermission,
   AppSettings,
@@ -58,30 +67,65 @@ const Applications = lazy(() =>
 );
 const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
 const DeepClean = lazy(() => import("./pages/DeepClean").then((m) => ({ default: m.DeepClean })));
+const Device = lazy(() => import("./pages/Device").then((m) => ({ default: m.Device })));
+const Features = lazy(() => import("./pages/Features").then((m) => ({ default: m.Features })));
 const Firewall = lazy(() => import("./pages/Firewall").then((m) => ({ default: m.Firewall })));
 const Incidents = lazy(() => import("./pages/Incidents").then((m) => ({ default: m.Incidents })));
 const MemReduct = lazy(() => import("./pages/MemReduct").then((m) => ({ default: m.MemReduct })));
 const Network = lazy(() => import("./pages/Network").then((m) => ({ default: m.Network })));
+const Optimize = lazy(() => import("./pages/Optimize").then((m) => ({ default: m.Optimize })));
 const Orphans = lazy(() => import("./pages/Orphans").then((m) => ({ default: m.Orphans })));
 const Persistence = lazy(() =>
   import("./pages/Persistence").then((m) => ({ default: m.Persistence })),
 );
+const Policies = lazy(() => import("./pages/Policies").then((m) => ({ default: m.Policies })));
 const Posture = lazy(() => import("./pages/Posture").then((m) => ({ default: m.Posture })));
 const Processes = lazy(() => import("./pages/Processes").then((m) => ({ default: m.Processes })));
+const Repair = lazy(() => import("./pages/Repair").then((m) => ({ default: m.Repair })));
 const Reports = lazy(() => import("./pages/Reports").then((m) => ({ default: m.Reports })));
+const Services = lazy(() => import("./pages/Services").then((m) => ({ default: m.Services })));
 const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
 const WinDebloat = lazy(() =>
   import("./pages/WinDebloat").then((m) => ({ default: m.WinDebloat })),
 );
 
+const PAGE_PREFETCH: Partial<Record<Tab, () => Promise<unknown>>> = {
+  ai_tools: () => import("./pages/AiTools"),
+  applications: () => import("./pages/Applications"),
+  privacy: () => import("./pages/Dashboard"),
+  deep_clean: () => import("./pages/DeepClean"),
+  device: () => import("./pages/Device"),
+  features: () => import("./pages/Features"),
+  firewall: () => import("./pages/Firewall"),
+  incidents: () => import("./pages/Incidents"),
+  mem_reduct: () => import("./pages/MemReduct"),
+  network: () => import("./pages/Network"),
+  optimize: () => import("./pages/Optimize"),
+  persistence: () => import("./pages/Persistence"),
+  policies: () => import("./pages/Policies"),
+  posture: () => import("./pages/Posture"),
+  processes: () => import("./pages/Processes"),
+  repair: () => import("./pages/Repair"),
+  reports: () => import("./pages/Reports"),
+  services: () => import("./pages/Services"),
+  settings: () => import("./pages/Settings"),
+  win_debloat: () => import("./pages/WinDebloat"),
+};
+
 class PageErrorBoundary extends Component<
-  { children: ReactNode },
+  { children: ReactNode; resetKey: string },
   { error: Error | null }
 > {
   state: { error: Error | null } = { error: null };
 
   static getDerivedStateFromError(error: Error) {
     return { error };
+  }
+
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
+      this.setState({ error: null });
+    }
   }
 
   componentDidCatch(_error: Error, _info: ErrorInfo) {}
@@ -123,7 +167,13 @@ type Tab =
   | "privacy"
   | "deep_clean"
   | "win_debloat"
+  | "optimize"
+  | "features"
   | "mem_reduct"
+  | "repair"
+  | "device"
+  | "services"
+  | "policies"
   | "reports"
   | "settings";
 
@@ -176,9 +226,33 @@ const TAB_META: Record<Tab, { title: string; subtitle: string }> = {
     title: "Win Debloat",
     subtitle: "Reversible Windows telemetry, AI/privacy policies, Appx cleanup, and service presets.",
   },
+  optimize: {
+    title: "Optimize",
+    subtitle: "Power plans, Windows Update mode, and 40 reversible system/gaming/kernel tweaks.",
+  },
+  features: {
+    title: "Windows Features",
+    subtitle: "Reversible UI, Explorer, Taskbar, and privacy system toggles.",
+  },
   mem_reduct: {
     title: "Memory Killer",
     subtitle: "Native Windows working set, standby list, and system cache memory reduction.",
+  },
+  repair: {
+    title: "System Repair",
+    subtitle: "DISM, SFC, and CHKDSK integrity checks plus Windows diagnostic utilities.",
+  },
+  device: {
+    title: "Device & Drivers",
+    subtitle: "Hardware specifications and DISM driver backup export.",
+  },
+  services: {
+    title: "Services",
+    subtitle: "Inspect Windows services, change startup modes, and start/stop/restart services.",
+  },
+  policies: {
+    title: "Policies",
+    subtitle: "Audit and remove configured HKLM/HKCU Group Policy registry entries with backup.",
   },
   reports: {
     title: "Reports",
@@ -203,7 +277,10 @@ const NAV_GROUPS: {
     items: [
       { id: "deep_clean", label: "Deep Clean", icon: Trash2 },
       { id: "win_debloat", label: "Win Debloat", icon: SlidersHorizontal },
+      { id: "optimize", label: "Optimize", icon: Gauge },
+      { id: "features", label: "Features", icon: Sliders },
       { id: "mem_reduct", label: "Memory Killer", icon: MemoryStick },
+      { id: "repair", label: "Repair", icon: Wrench },
     ],
   },
   {
@@ -216,10 +293,13 @@ const NAV_GROUPS: {
   {
     label: "System & Telemetry",
     items: [
+      { id: "device", label: "Device", icon: Laptop },
       { id: "applications", label: "Applications", icon: HardDrive },
       { id: "processes", label: "Processes", icon: Terminal },
+      { id: "services", label: "Services", icon: Cog },
       { id: "network", label: "Network", icon: Globe },
-      { id: "persistence", label: "Persistence", icon: Shield },
+      { id: "persistence", label: "Startup & Persistence", icon: Shield },
+      { id: "policies", label: "Policies", icon: FileCheck2 },
       { id: "ai_tools", label: "AI Tools", icon: Bot },
     ],
   },
@@ -234,9 +314,13 @@ const NAV_GROUPS: {
   },
 ];
 
+const MAX_KEPT_TABS = 4;
+
 export default function App() {
   const [tab, setTab] = useState<Tab>("overview");
-  const [privacySubTab, setPrivacySubTab] = useState<"permissions" | "orphans" | "matrix">("permissions");
+  const [keptTabs, setKeptTabs] = useState<Tab[]>(["overview"]);
+  const [, startTransition] = useTransition();
+  const [privacySubTab, setPrivacySubTab] = useState<"permissions" | "system" | "orphans" | "matrix">("permissions");
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     const saved = localStorage.getItem("bakwansec-theme");
     return saved === "light" ? "light" : "dark";
@@ -269,6 +353,17 @@ export default function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
 
+  const navigateTo = useCallback((next: Tab) => {
+    startTransition(() => {
+      setKeptTabs((prev) => {
+        const rest = prev.filter((t) => t !== next && t !== "overview");
+        const ordered = next === "overview" ? ["overview" as Tab, ...rest] : ["overview" as Tab, next, ...rest];
+        return ordered.slice(0, MAX_KEPT_TABS);
+      });
+      setTab(next);
+    });
+  }, []);
+
   const refreshAll = useCallback(async () => {
     try {
       const [permsData, leasesData, logsData, settingsData, elevated, incData] =
@@ -299,6 +394,7 @@ export default function App() {
     refreshAll();
     const unlistenPromise = listen("permissions-updated", () => {
       if (!disposed.current) {
+        clearAllCache();
         refreshAll();
       }
     });
@@ -313,6 +409,7 @@ export default function App() {
     setScanning(true);
     try {
       await Promise.all([scanPermissions(), scanSecurityPosture()]);
+      clearAllCache();
       await refreshAll();
       showToast("Security posture and ConsentStore scan complete.");
     } catch (err) {
@@ -421,7 +518,15 @@ export default function App() {
                         key={item.id}
                         type="button"
                         title={collapsed ? item.label : undefined}
-                        onClick={() => setTab(item.id)}
+                        onMouseEnter={() => {
+                          PAGE_PREFETCH[item.id]?.();
+                          prefetchTabData(item.id);
+                        }}
+                        onFocus={() => {
+                          PAGE_PREFETCH[item.id]?.();
+                          prefetchTabData(item.id);
+                        }}
+                        onClick={() => navigateTo(item.id)}
                         className={`relative flex h-[36px] w-full cursor-pointer items-center overflow-hidden rounded-[8px] whitespace-nowrap text-sm font-medium transition-colors duration-150 ${
                           active ? "carbon-nav-active" : ""
                         }`}
@@ -566,7 +671,7 @@ export default function App() {
 
           <main className="main-pane min-h-0 flex-1 overflow-y-auto p-5">
             <div className="w-full">
-            <PageErrorBoundary key={tab}>
+            <PageErrorBoundary resetKey={tab}>
             <Suspense
               fallback={
                 <div className="surface-card p-6 text-xs" style={{ color: "var(--text-muted)" }}>
@@ -574,62 +679,151 @@ export default function App() {
                 </div>
               }
             >
-            {tab === "overview" && (
-              <Overview
-                logs={logs}
-                permissions={permissions}
-                leases={leases}
-                isAdmin={isAdmin}
-                onNavigate={(t) => setTab(t as Tab)}
-                onOpenFinding={setDrawerFinding}
-                onRunInitialScan={handleScanNow}
-              />
+            {keptTabs.includes("overview") && (
+              <div className={tab === "overview" ? "tab-panel-active" : "hidden"}>
+                <Overview
+                  logs={logs}
+                  permissions={permissions}
+                  leases={leases}
+                  isAdmin={isAdmin}
+                  active={tab === "overview"}
+                  onNavigate={(t) => navigateTo(t as Tab)}
+                  onOpenFinding={setDrawerFinding}
+                  onRunInitialScan={handleScanNow}
+                />
+              </div>
             )}
-            {tab === "posture" && <Posture onOpenFinding={setDrawerFinding} />}
-            {tab === "incidents" && <Incidents onOpenFinding={setDrawerFinding} />}
-            {tab === "applications" && <Applications />}
-            {tab === "processes" && (
-              <Processes onRequestRemediation={setRemediationPreview} />
+            {keptTabs.includes("posture") && (
+              <div className={tab === "posture" ? "tab-panel-active" : "hidden"}>
+                <Posture onOpenFinding={setDrawerFinding} onToast={showToast} />
+              </div>
             )}
-            {tab === "network" && (
-              <Network
-                onRequestRemediation={setRemediationPreview}
-                onToast={showToast}
-              />
+            {keptTabs.includes("incidents") && (
+              <div className={tab === "incidents" ? "tab-panel-active" : "hidden"}>
+                <Incidents onOpenFinding={setDrawerFinding} onChanged={refreshAll} />
+              </div>
             )}
-            {tab === "persistence" && <Persistence />}
-            {tab === "ai_tools" && <AiTools />}
-            {tab === "firewall" && (
-              <Firewall onRequestRemediation={setRemediationPreview} />
+            {keptTabs.includes("applications") && (
+              <div className={tab === "applications" ? "tab-panel-active" : "hidden"}>
+                <Applications />
+              </div>
             )}
-            {tab === "deep_clean" && (
-              <DeepClean
-                isAdmin={isAdmin}
-                onRequestRemediation={setRemediationPreview}
-                onToast={showToast}
-              />
+            {keptTabs.includes("processes") && (
+              <div className={tab === "processes" ? "tab-panel-active" : "hidden"}>
+                <Processes active={tab === "processes"} onRequestRemediation={setRemediationPreview} />
+              </div>
             )}
-            {tab === "win_debloat" && (
-              <WinDebloat
-                isAdmin={isAdmin}
-                onRequestRemediation={setRemediationPreview}
-                onToast={showToast}
-              />
+            {keptTabs.includes("network") && (
+              <div className={tab === "network" ? "tab-panel-active" : "hidden"}>
+                <Network
+                  active={tab === "network"}
+                  onRequestRemediation={setRemediationPreview}
+                  onToast={showToast}
+                />
+              </div>
             )}
-            {tab === "mem_reduct" && (
-              <MemReduct
-                isAdmin={isAdmin}
-                onRelaunchAdmin={() => {
-                  relaunchAsAdmin().catch((err) =>
-                    setError(err instanceof Error ? err.message : String(err)),
-                  );
-                }}
-                onToast={showToast}
-              />
+            {keptTabs.includes("persistence") && (
+              <div className={tab === "persistence" ? "tab-panel-active" : "hidden"}>
+                <Persistence
+                  onRequestRemediation={setRemediationPreview}
+                  onToast={showToast}
+                />
+              </div>
             )}
-            {tab === "reports" && <Reports />}
+            {keptTabs.includes("ai_tools") && (
+              <div className={tab === "ai_tools" ? "tab-panel-active" : "hidden"}>
+                <AiTools />
+              </div>
+            )}
+            {keptTabs.includes("firewall") && (
+              <div className={tab === "firewall" ? "tab-panel-active" : "hidden"}>
+                <Firewall onRequestRemediation={setRemediationPreview} />
+              </div>
+            )}
+            {keptTabs.includes("deep_clean") && (
+              <div className={tab === "deep_clean" ? "tab-panel-active" : "hidden"}>
+                <DeepClean
+                  isAdmin={isAdmin}
+                  onRequestRemediation={setRemediationPreview}
+                  onToast={showToast}
+                />
+              </div>
+            )}
+            {keptTabs.includes("win_debloat") && (
+              <div className={tab === "win_debloat" ? "tab-panel-active" : "hidden"}>
+                <WinDebloat
+                  isAdmin={isAdmin}
+                  onRequestRemediation={setRemediationPreview}
+                  onToast={showToast}
+                />
+              </div>
+            )}
+            {keptTabs.includes("optimize") && (
+              <div className={tab === "optimize" ? "tab-panel-active" : "hidden"}>
+                <Optimize
+                  isAdmin={isAdmin}
+                  onToast={showToast}
+                />
+              </div>
+            )}
+            {keptTabs.includes("features") && (
+              <div className={tab === "features" ? "tab-panel-active" : "hidden"}>
+                <Features
+                  isAdmin={isAdmin}
+                  onToast={showToast}
+                />
+              </div>
+            )}
+            {keptTabs.includes("repair") && (
+              <div className={tab === "repair" ? "tab-panel-active" : "hidden"}>
+                <Repair
+                  isAdmin={isAdmin}
+                  onRequestRemediation={setRemediationPreview}
+                  onToast={showToast}
+                />
+              </div>
+            )}
+            {keptTabs.includes("device") && (
+              <div className={tab === "device" ? "tab-panel-active" : "hidden"}>
+                <Device isAdmin={isAdmin} onToast={showToast} />
+              </div>
+            )}
+            {keptTabs.includes("services") && (
+              <div className={tab === "services" ? "tab-panel-active" : "hidden"}>
+                <Services isAdmin={isAdmin} onToast={showToast} />
+              </div>
+            )}
+            {keptTabs.includes("policies") && (
+              <div className={tab === "policies" ? "tab-panel-active" : "hidden"}>
+                <Policies
+                  isAdmin={isAdmin}
+                  onRequestRemediation={setRemediationPreview}
+                  onToast={showToast}
+                />
+              </div>
+            )}
+            {keptTabs.includes("mem_reduct") && (
+              <div className={tab === "mem_reduct" ? "tab-panel-active" : "hidden"}>
+                <MemReduct
+                  isAdmin={isAdmin}
+                  active={tab === "mem_reduct"}
+                  onRelaunchAdmin={() => {
+                    relaunchAsAdmin().catch((err) =>
+                      setError(err instanceof Error ? err.message : String(err)),
+                    );
+                  }}
+                  onToast={showToast}
+                />
+              </div>
+            )}
+            {keptTabs.includes("reports") && (
+              <div className={tab === "reports" ? "tab-panel-active" : "hidden"}>
+                <Reports />
+              </div>
+            )}
 
-            {tab === "privacy" && (
+            {keptTabs.includes("privacy") && (
+              <div className={tab === "privacy" ? "tab-panel-active" : "hidden"}>
               <div className="flex h-[calc(100vh-96px)] min-h-[500px] flex-col gap-4">
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
                   <div className="segmented-track" role="tablist" aria-label="Privacy sections">
@@ -643,6 +837,17 @@ export default function App() {
                       }`}
                     >
                       App Permissions
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={privacySubTab === "system"}
+                      onClick={() => setPrivacySubTab("system")}
+                      className={`segmented-btn ${
+                        privacySubTab === "system" ? "segmented-btn-active" : ""
+                      }`}
+                    >
+                      System Privacy (34)
                     </button>
                     <button
                       type="button"
@@ -669,7 +874,9 @@ export default function App() {
                   </div>
                 </div>
 
-                {privacySubTab === "matrix" ? (
+                {privacySubTab === "system" ? (
+                  <SystemTweaksPanel section="privacy" isAdmin={isAdmin} onToast={showToast} />
+                ) : privacySubTab === "matrix" ? (
                   <div className="surface-card p-5">
                     <div className="text-sm font-semibold">Privacy Observability Matrix</div>
                     <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
@@ -750,19 +957,22 @@ export default function App() {
                   />
                 )}
               </div>
+              </div>
             )}
 
-            {tab === "settings" && (
-              <Settings
-                settings={settings}
-                loading={loading}
-                error={error}
-                onSave={async (next) => {
-                  await updateSettings(next);
-                  await refreshAll();
-                  showToast("Settings saved.");
-                }}
-              />
+            {keptTabs.includes("settings") && (
+              <div className={tab === "settings" ? "tab-panel-active" : "hidden"}>
+                <Settings
+                  settings={settings}
+                  loading={loading}
+                  error={error}
+                  onSave={async (next) => {
+                    await updateSettings(next);
+                    await refreshAll();
+                    showToast("Settings saved.");
+                  }}
+                />
+              </div>
             )}
             </Suspense>
             </PageErrorBoundary>

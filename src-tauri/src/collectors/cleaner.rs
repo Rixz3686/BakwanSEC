@@ -92,22 +92,6 @@ const TASK_SPECS: &[TaskSpec] = &[
         requires_admin: false,
     },
     TaskSpec {
-        id: "prefetch",
-        name: "Windows Prefetch",
-        category: "Deep",
-        description: "C:\\Windows\\Prefetch (akan dibuat ulang otomatis)",
-        risk: "Low",
-        requires_admin: true,
-    },
-    TaskSpec {
-        id: "winupdate",
-        name: "Windows Update & Delivery Opt.",
-        category: "Deep",
-        description: "Stop wuauserv, bits, dosvc; bersihkan SoftwareDistribution\\Download & DeliveryOptimization",
-        risk: "Medium",
-        requires_admin: true,
-    },
-    TaskSpec {
         id: "dumps",
         name: "Crash Dumps & Error Reporting (WER)",
         category: "Quick",
@@ -154,6 +138,22 @@ const TASK_SPECS: &[TaskSpec] = &[
         description: "Mengosongkan Recycle Bin di semua drive",
         risk: "Medium",
         requires_admin: false,
+    },
+    TaskSpec {
+        id: "prefetch",
+        name: "Windows Prefetch",
+        category: "Deep",
+        description: "C:\\Windows\\Prefetch (akan dibuat ulang otomatis)",
+        risk: "Low",
+        requires_admin: true,
+    },
+    TaskSpec {
+        id: "winupdate",
+        name: "Windows Update & Delivery Opt.",
+        category: "Deep",
+        description: "Stop wuauserv, bits, dosvc; bersihkan SoftwareDistribution\\Download & DeliveryOptimization",
+        risk: "Medium",
+        requires_admin: true,
     },
     TaskSpec {
         id: "sysfiles",
@@ -243,6 +243,14 @@ const TASK_SPECS: &[TaskSpec] = &[
         risk: "Low",
         requires_admin: false,
     },
+    TaskSpec {
+        id: "gpu_shader",
+        name: "GPU Shader Cache (DirectX / NVIDIA / AMD / Intel)",
+        category: "Dev",
+        description: "D3DSCache, NVIDIA DXCache/GLCache, AMD DxCache, Intel ShaderCache (game/app akan recompile shader saat dibuka)",
+        risk: "Low",
+        requires_admin: false,
+    },
 ];
 
 fn env_path(var: &str) -> Option<PathBuf> {
@@ -284,31 +292,59 @@ fn browser_cache_dirs() -> Vec<PathBuf> {
     let Some(local) = localappdata() else {
         return out;
     };
-    for ud in [
+    let appdata = env_path("APPDATA");
+
+    let mut chromium_roots = vec![
         local.join(r"Google\Chrome\User Data"),
         local.join(r"Microsoft\Edge\User Data"),
         local.join(r"BraveSoftware\Brave-Browser\User Data"),
-    ] {
+        local.join(r"Vivaldi\User Data"),
+        local.join(r"Chromium\User Data"),
+    ];
+    if let Some(ref a) = appdata {
+        chromium_roots.push(a.join(r"Opera Software\Opera Stable"));
+        chromium_roots.push(a.join(r"Opera Software\Opera GX Stable"));
+    }
+
+    for ud in chromium_roots {
+        if !ud.is_dir() {
+            continue;
+        }
+        out.push(ud.join("GrShaderCache"));
+        out.push(ud.join("ShaderCache"));
+        out.push(ud.join("GraphiteDawnCache"));
         if let Ok(entries) = fs::read_dir(&ud) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
-                if (name == "Default" || name.starts_with("Profile ")) && entry.path().is_dir() {
-                    out.push(entry.path().join("Cache"));
-                    out.push(entry.path().join("Code Cache"));
-                    out.push(entry.path().join("GPUCache"));
+                if (name == "Default" || name.starts_with("Profile ") || name == "Guest Profile")
+                    && entry.path().is_dir()
+                {
+                    let p = entry.path();
+                    out.push(p.join("Cache"));
+                    out.push(p.join("Code Cache"));
+                    out.push(p.join("GPUCache"));
+                    out.push(p.join("DawnCache"));
+                    out.push(p.join("DawnGraphiteCache"));
+                    out.push(p.join(r"Service Worker\CacheStorage"));
                 }
             }
         }
     }
-    let ff = local.join(r"Mozilla\Firefox\Profiles");
-    if let Ok(entries) = fs::read_dir(&ff) {
-        for entry in entries.flatten() {
-            if entry.path().is_dir() {
-                out.push(entry.path().join("cache2"));
+
+    let mut gecko_roots = vec![local.join(r"Mozilla\Firefox\Profiles")];
+    if let Some(ref a) = appdata {
+        gecko_roots.push(a.join(r"zen\Profiles"));
+    }
+    for root in gecko_roots {
+        if let Ok(entries) = fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                if entry.path().is_dir() {
+                    out.push(entry.path().join("cache2"));
+                }
             }
         }
     }
-    out
+    dedup_paths(out)
 }
 
 fn task_target_dirs(task_id: &str) -> Vec<PathBuf> {
@@ -322,8 +358,23 @@ fn task_target_dirs(task_id: &str) -> Vec<PathBuf> {
             }
             if let Some(l) = localappdata() {
                 v.push(l.join("Temp"));
+                v.push(l.join(r"Microsoft\Windows\INetCache"));
+            }
+            if let Some(u) = userprofile() {
+                v.push(u.join(r"AppData\LocalLow\Temp"));
             }
             v.push(win.join("Temp"));
+            dedup_paths(v)
+        }
+        "gpu_shader" => {
+            let mut v = Vec::new();
+            if let Some(l) = localappdata() {
+                v.push(l.join("D3DSCache"));
+                v.push(l.join(r"NVIDIA\DXCache"));
+                v.push(l.join(r"NVIDIA\GLCache"));
+                v.push(l.join(r"AMD\DxCache"));
+                v.push(l.join(r"Intel\ShaderCache"));
+            }
             dedup_paths(v)
         }
         "prefetch" => vec![win.join("Prefetch")],
@@ -367,12 +418,14 @@ fn task_target_dirs(task_id: &str) -> Vec<PathBuf> {
                 v.push(l.join("npm-cache"));
                 v.push(l.join("pnpm-cache"));
                 v.push(l.join(r"Yarn\Cache"));
+                v.push(l.join(r"Yarn\Berry\cache"));
             }
             if let Some(a) = env_path("APPDATA") {
                 v.push(a.join("npm-cache"));
             }
             if let Some(u) = userprofile() {
                 v.push(u.join(r".npm\_cacache"));
+                v.push(u.join(r".npm\_logs"));
                 v.push(u.join(r".yarn\cache"));
                 v.push(u.join(r".bun\install\cache"));
             }
@@ -444,10 +497,18 @@ fn task_target_dirs(task_id: &str) -> Vec<PathBuf> {
                 v.push(l.join("Composer"));
                 v.push(l.join(r"Pub\Cache"));
             }
+            if let Some(a) = env_path("APPDATA") {
+                v.push(a.join(r"Code\Cache"));
+                v.push(a.join(r"Code\CachedData"));
+                v.push(a.join(r"Code\GPUCache"));
+                v.push(a.join(r"Cursor\Cache"));
+                v.push(a.join(r"Cursor\CachedData"));
+                v.push(a.join(r"Cursor\GPUCache"));
+            }
             if let Some(u) = userprofile() {
                 v.push(u.join(r".gem\cache"));
             }
-            v
+            dedup_paths(v)
         }
         _ => Vec::new(),
     }
@@ -593,7 +654,85 @@ pub fn get_deep_clean_overview(is_admin: bool, estimate_sizes: bool) -> DeepClea
     }
 }
 
-/// Removes children of `dir` without deleting `dir` itself; locked entries are skipped.
+#[allow(clippy::permissions_set_readonly_false)] // Clears Windows FILE_ATTRIBUTE_READONLY before deleting cache files.
+fn clear_readonly_attr(p: &Path, meta: &fs::Metadata) -> bool {
+    let mut perms = meta.permissions();
+    if perms.readonly() {
+        perms.set_readonly(false);
+        return fs::set_permissions(p, perms).is_ok();
+    }
+    false
+}
+
+fn clear_readonly_and_remove_file(p: &Path) -> bool {
+    if fs::remove_file(p).is_ok() {
+        return true;
+    }
+    if let Ok(meta) = fs::symlink_metadata(p) {
+        if clear_readonly_attr(p, &meta) {
+            return fs::remove_file(p).is_ok();
+        }
+    }
+    false
+}
+
+fn is_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// Recursively deletes `path`, clearing read-only attributes and skipping locked entries without aborting siblings.
+fn remove_tree_best_effort(path: &Path) -> (u64, usize, usize) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return (0, 0, 1);
+    };
+    if is_symlink_or_reparse_point(&meta) {
+        if fs::remove_dir(path).or_else(|_| fs::remove_file(path)).is_ok() {
+            return (0, 1, 0);
+        }
+        return (0, 0, 1);
+    }
+    if !meta.is_dir() {
+        let sz = meta.len();
+        return if clear_readonly_and_remove_file(path) {
+            (sz, 1, 0)
+        } else {
+            (0, 0, 1)
+        };
+    }
+
+    let Ok(entries) = fs::read_dir(path) else {
+        return (0, 0, 1);
+    };
+
+    let mut freed = 0u64;
+    let mut removed = 0usize;
+    let mut skipped = 0usize;
+
+    for entry in entries.flatten() {
+        let (f, r, s) = remove_tree_best_effort(&entry.path());
+        freed = freed.saturating_add(f);
+        removed += r;
+        skipped += s;
+    }
+
+    if fs::remove_dir(path).is_err() && clear_readonly_attr(path, &meta) {
+        let _ = fs::remove_dir(path);
+    }
+
+    (freed, removed, skipped)
+}
+
+/// Removes children of `dir` without deleting `dir` itself; locked entries are skipped individually.
 pub fn clean_dir_contents(dir: &Path, logs: &mut Vec<String>) -> u64 {
     if !dir.exists() {
         logs.push(format!("[SKIP] {} not found", dir.display()));
@@ -609,32 +748,10 @@ pub fn clean_dir_contents(dir: &Path, logs: &mut Vec<String>) -> u64 {
     let mut skipped = 0usize;
 
     for entry in entries.flatten() {
-        let p = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&p) else {
-            skipped += 1;
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            if fs::remove_dir(&p).or_else(|_| fs::remove_file(&p)).is_ok() {
-                removed += 1;
-            } else {
-                skipped += 1;
-            }
-            continue;
-        }
-        let mut cap = MAX_SCAN_FILES_PER_DIR;
-        let sz = dir_size_capped(&p, &mut cap);
-        let res = if meta.is_dir() {
-            fs::remove_dir_all(&p)
-        } else {
-            fs::remove_file(&p)
-        };
-        if res.is_ok() {
-            freed = freed.saturating_add(sz);
-            removed += 1;
-        } else {
-            skipped += 1;
-        }
+        let (f, r, s) = remove_tree_best_effort(&entry.path());
+        freed = freed.saturating_add(f);
+        removed += r;
+        skipped += s;
     }
 
     let mb = freed as f64 / (1024.0 * 1024.0);
@@ -715,6 +832,9 @@ fn is_unambiguous_cache_name(name: &str) -> bool {
             | ".svelte-kit"
             | ".vite"
             | ".angular"
+            | ".astro"
+            | ".output"
+            | ".nx"
             | "cmake-build-debug"
             | "cmake-build-release"
             | "cmake-build-relwithdebinfo"
@@ -787,7 +907,16 @@ fn cache_label(leaf: &str) -> &'static str {
         "vendor" => "PHP Composer",
         "bin" | "obj" => ".NET",
         "__pycache__" | ".pytest_cache" | ".mypy_cache" | ".ruff_cache" => "Python",
-        ".next" | ".nuxt" | ".turbo" | ".parcel-cache" | ".svelte-kit" | ".vite" | ".angular" => {
+        ".next"
+        | ".nuxt"
+        | ".turbo"
+        | ".parcel-cache"
+        | ".svelte-kit"
+        | ".vite"
+        | ".angular"
+        | ".astro"
+        | ".output"
+        | ".nx" => {
             "JS Build"
         }
         _ => "CMake / Cache",
@@ -963,8 +1092,8 @@ fn execute_single_task(task_id: &str, is_admin: bool) -> CleanTaskResult {
     let detail;
 
     match task_id {
-        "temp" | "prefetch" | "browser" | "store" | "sysfiles" | "dev_cargo" | "dev_python"
-        | "dev_jvm" | "dev_go" | "dev_dotnet" | "dev_other" => {
+        "temp" | "prefetch" | "browser" | "store" | "sysfiles" | "gpu_shader" | "dev_cargo"
+        | "dev_python" | "dev_jvm" | "dev_go" | "dev_dotnet" | "dev_other" => {
             for dir in task_target_dirs(task_id) {
                 freed = freed.saturating_add(clean_dir_contents(&dir, &mut logs));
             }
@@ -1276,12 +1405,23 @@ where
                         format!("[WARN] Skipped unsafe or missing path: {raw}"),
                     );
                 }
-                let mut cap = MAX_SCAN_FILES_PER_DIR;
-                let sz = dir_size_capped(p, &mut cap);
-                if fs::remove_dir_all(p).is_ok() {
-                    (true, sz, format!("[OK] Removed {}", p.display()))
+                let (sz, removed_files, skipped_files) = remove_tree_best_effort(p);
+                let mb = sz as f64 / (1024.0 * 1024.0);
+                if removed_files > 0 || !p.exists() {
+                    (
+                        true,
+                        sz,
+                        format!(
+                            "[OK] {} -> {removed_files} files (~{mb:.2} MB), {skipped_files} skipped",
+                            p.display()
+                        ),
+                    )
                 } else {
-                    (false, 0, format!("[SKIP] Failed to remove {}", p.display()))
+                    (
+                        false,
+                        0,
+                        format!("[SKIP] Locked/unremovable: {}", p.display()),
+                    )
                 }
             })
             .collect();
@@ -1417,6 +1557,36 @@ mod tests {
         assert!(base.is_dir());
         assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
 
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn clean_dir_contents_clears_readonly_and_nested_files() {
+        let base = std::env::temp_dir().join(format!("bakwan_ro_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("nested")).unwrap();
+        let ro_file = base.join("nested").join("locked_ro.tmp");
+        fs::write(&ro_file, b"readonly-bytes").unwrap();
+        let mut perms = fs::metadata(&ro_file).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&ro_file, perms).unwrap();
+
+        let mut logs = Vec::new();
+        let freed = clean_dir_contents(&base, &mut logs);
+        assert_eq!(freed, 14);
+        assert!(!ro_file.exists());
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn normal_dir_is_not_reparse_point() {
+        let base = std::env::temp_dir().join(format!("bakwan_rp_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let meta = fs::symlink_metadata(&base).unwrap();
+        assert!(!is_symlink_or_reparse_point(&meta));
         let _ = fs::remove_dir_all(&base);
     }
 

@@ -203,14 +203,12 @@ export function WinDebloat({ isAdmin, onRequestRemediation, onToast }: WinDebloa
             <button
               key={p.id}
               type="button"
+              title={p.description}
               onClick={() => setSelected(p.tweak_ids)}
-              className="inset-box min-h-[44px] cursor-pointer p-3 text-left transition-colors hover:border-amber-500/60"
+              className="inset-box flex min-h-[44px] cursor-pointer items-center p-3 text-left transition-colors hover:border-amber-500/60"
             >
               <div className="text-xs font-semibold" style={{ color: "var(--accent-text)" }}>
                 {p.name} ({p.tweak_ids.length})
-              </div>
-              <div className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
-                {p.description}
               </div>
             </button>
           ))}
@@ -240,6 +238,39 @@ export function WinDebloat({ isAdmin, onRequestRemediation, onToast }: WinDebloa
             placeholder="Filter tweaks..."
             className="inset-box min-h-[44px] w-full px-3 text-xs outline-none sm:w-64"
           />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs" style={{ color: "var(--text-secondary)" }}>
+            <span>Selected: {selected.length} tweaks</span>
+            <button
+              type="button"
+              onClick={() => setSelected([])}
+              className="btn-secondary min-h-[36px] cursor-pointer rounded px-2.5 text-xs"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={selected.length === 0 || runningDry}
+              onClick={handleDryRun}
+              className="btn-secondary flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg px-4 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              {runningDry ? "Simulating..." : "Dry Run"}
+            </button>
+            <button
+              type="button"
+              disabled={selected.length === 0}
+              onClick={handleApplyLive}
+              className="btn-primary flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg px-4 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+              Apply Selected (Live)
+            </button>
+          </div>
         </div>
 
         <div className="table-shell overflow-x-auto">
@@ -322,39 +353,6 @@ export function WinDebloat({ isAdmin, onRequestRemediation, onToast }: WinDebloa
               })}
             </tbody>
           </table>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs" style={{ color: "var(--text-secondary)" }}>
-            <span>Selected: {selected.length} tweaks</span>
-            <button
-              type="button"
-              onClick={() => setSelected([])}
-              className="btn-secondary min-h-[36px] cursor-pointer rounded px-2.5 text-xs"
-            >
-              Clear
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={selected.length === 0 || runningDry}
-              onClick={handleDryRun}
-              className="btn-secondary flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg px-4 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              {runningDry ? "Simulating..." : "Dry Run"}
-            </button>
-            <button
-              type="button"
-              disabled={selected.length === 0}
-              onClick={handleApplyLive}
-              className="btn-primary flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg px-4 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-              Apply Selected (Live)
-            </button>
-          </div>
         </div>
       </section>
 

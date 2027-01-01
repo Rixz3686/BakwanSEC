@@ -49,6 +49,7 @@ pub fn trim_current_process_working_set() {
 pub fn trim_idle_memory(app: &AppHandle) {
     crate::collectors::processes::reset_process_cache();
     crate::collectors::network::reset_network_cache();
+    crate::collectors::device::reset_device_cache();
     if let Some(state) = app.try_state::<AppState>() {
         let _ = state.db.shrink_memory();
     }
@@ -73,8 +74,14 @@ pub fn open_or_recreate_main_window(app: &AppHandle) -> tauri::Result<()> {
             .data_directory(webview_dir)
             .build()?;
         let app_handle = app.clone();
+        let win_clone = win.clone();
         win.on_window_event(move |event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
+            let should_trim = match event {
+                tauri::WindowEvent::Destroyed => true,
+                tauri::WindowEvent::Resized(_) => win_clone.is_minimized().unwrap_or(false),
+                _ => false,
+            };
+            if should_trim {
                 let handle = app_handle.clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     trim_idle_memory(&handle);

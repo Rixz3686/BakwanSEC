@@ -1,8 +1,42 @@
 use crate::models::permission::AppType;
 use crate::models::security::ProcessInfo;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+#[cfg(windows)]
+fn collect_thread_counts() -> HashMap<u32, u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let mut map = HashMap::new();
+    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return map;
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    if unsafe { Process32FirstW(snap, &mut entry) }.is_ok() {
+        loop {
+            map.insert(entry.th32ProcessID, entry.cntThreads);
+            if unsafe { Process32NextW(snap, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    let _ = unsafe { CloseHandle(snap) };
+    map
+}
+
+#[cfg(not(windows))]
+fn collect_thread_counts() -> HashMap<u32, u32> {
+    HashMap::new()
+}
 
 static PROCESS_LIST_STATE: OnceLock<Mutex<System>> = OnceLock::new();
 
@@ -34,21 +68,26 @@ pub fn collect_processes() -> Vec<ProcessInfo> {
             .with_memory()
             .with_cpu(),
     );
+    let thread_map = collect_thread_counts();
     let mut list: Vec<ProcessInfo> = sys
         .processes()
         .iter()
-        .map(|(pid, proc_info)| ProcessInfo {
-            pid: pid.as_u32(),
-            parent_pid: proc_info.parent().map(|p| p.as_u32()),
-            name: proc_info.name().to_string_lossy().into_owned(),
-            exe_path: proc_info
-                .exe()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            cmd_line: redact_cmd(proc_info.cmd()),
-            memory_mb: proc_info.memory() / (1024 * 1024),
-            cpu_percent: proc_info.cpu_usage(),
-            start_time: proc_info.start_time(),
+        .map(|(pid, proc_info)| {
+            let pid_u32 = pid.as_u32();
+            ProcessInfo {
+                pid: pid_u32,
+                parent_pid: proc_info.parent().map(|p| p.as_u32()),
+                name: proc_info.name().to_string_lossy().into_owned(),
+                exe_path: proc_info
+                    .exe()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                cmd_line: redact_cmd(proc_info.cmd()),
+                memory_mb: proc_info.memory() / (1024 * 1024),
+                cpu_percent: proc_info.cpu_usage(),
+                thread_count: thread_map.get(&pid_u32).copied().unwrap_or(0),
+                start_time: proc_info.start_time(),
+            }
         })
         .collect();
     list.sort_by_key(|a| std::cmp::Reverse(a.memory_mb));

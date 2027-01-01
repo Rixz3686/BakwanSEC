@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Database, ExternalLink, ShieldCheck, User } from "lucide-react";
 import { getAutoStartup, setAutoStartup } from "../lib/tauri";
+import { ToggleSwitch } from "../components/ToggleSwitch";
 import type { AppSettings } from "../types/permission";
 
 interface SettingsProps {
@@ -93,6 +94,36 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
   return (
     <form onSubmit={handleSubmit} className="grid items-stretch gap-4 lg:grid-cols-12">
       <section className="surface-card flex h-full flex-col justify-between p-5 lg:col-span-7">
+        <div
+          className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b pb-4"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <div className="flex items-center gap-3">
+            <button
+              type="submit"
+              disabled={saving}
+              className="btn-primary min-h-[40px] cursor-pointer px-5 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {saving ? "Saving..." : "Save Settings"}
+            </button>
+            {isDirty && (
+              <span className="text-xs" style={{ color: "var(--status-warning-text)" }}>
+                Unsaved changes
+              </span>
+            )}
+          </div>
+          {saveError && (
+            <span className="text-xs" style={{ color: "var(--status-critical-text)" }}>
+              {saveError}
+            </span>
+          )}
+          {statusMsg && (
+            <span className="text-xs" style={{ color: "var(--status-secure-text)" }}>
+              {statusMsg}
+            </span>
+          )}
+        </div>
+
         <div className="space-y-5">
           <div className="space-y-4">
           <div>
@@ -140,25 +171,15 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
                 Show a Windows notification when a non-trusted app gets Allow access.
               </div>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={form.notify_on_new_grant}
-              aria-label="Notify on untrusted permission grant"
-              onClick={() =>
+            <ToggleSwitch
+              checked={form.notify_on_new_grant}
+              ariaLabel="Notify on untrusted permission grant"
+              onChange={() =>
                 setForm({ ...form, notify_on_new_grant: !form.notify_on_new_grant })
               }
-              className="relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors"
-              style={{
-                background: form.notify_on_new_grant ? "var(--accent)" : "var(--border-strong)",
-              }}
-            >
-              <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
-                  form.notify_on_new_grant ? "translate-x-6" : "translate-x-1"
-                }`}
-              />
-            </button>
+              size="lg"
+              uncheckedBg="var(--border-strong)"
+            />
           </div>
           </div>
 
@@ -197,25 +218,15 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
                 Skip orphan flagging when the executable drive letter is disconnected.
               </div>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={form.ignore_unmounted_drives}
-              aria-label="Ignore unmounted drives"
-              onClick={() =>
+            <ToggleSwitch
+              checked={form.ignore_unmounted_drives}
+              ariaLabel="Ignore unmounted drives"
+              onChange={() =>
                 setForm({ ...form, ignore_unmounted_drives: !form.ignore_unmounted_drives })
               }
-              className="relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors"
-              style={{
-                background: form.ignore_unmounted_drives ? "var(--accent)" : "var(--border-strong)",
-              }}
-            >
-              <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
-                  form.ignore_unmounted_drives ? "translate-x-6" : "translate-x-1"
-                }`}
-              />
-            </button>
+              size="lg"
+              uncheckedBg="var(--border-strong)"
+            />
           </div>
           </div>
 
@@ -237,56 +248,16 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
                   Registers HKCU Run entry so background protection starts on boot.
                 </div>
               </div>
-              <button
-                type="button"
-                role="switch"
+              <ToggleSwitch
+                checked={autoStartup}
                 disabled={startupBusy}
-                aria-checked={autoStartup}
-                aria-label="Launch BakwanSEC on Windows startup"
-                onClick={handleToggleAutoStartup}
-                className="relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50"
-                style={{
-                  background: autoStartup ? "var(--accent)" : "var(--border-strong)",
-                }}
-              >
-                <span
-                  className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
-                    autoStartup ? "translate-x-6" : "translate-x-1"
-                  }`}
-                />
-              </button>
+                ariaLabel="Launch BakwanSEC on Windows startup"
+                onChange={handleToggleAutoStartup}
+                size="lg"
+                uncheckedBg="var(--border-strong)"
+              />
             </div>
           </div>
-        </div>
-
-        <div
-          className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t pt-4"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <div className="flex items-center gap-3">
-            <button
-              type="submit"
-              disabled={saving}
-              className="btn-primary min-h-[40px] cursor-pointer px-5 text-sm disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {saving ? "Saving..." : "Save Settings"}
-            </button>
-            {isDirty && (
-              <span className="text-xs" style={{ color: "var(--status-warning-text)" }}>
-                Unsaved changes
-              </span>
-            )}
-          </div>
-          {saveError && (
-            <span className="text-xs" style={{ color: "var(--status-critical-text)" }}>
-              {saveError}
-            </span>
-          )}
-          {statusMsg && (
-            <span className="text-xs" style={{ color: "var(--status-secure-text)" }}>
-              {statusMsg}
-            </span>
-          )}
         </div>
       </section>
 
@@ -319,7 +290,7 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
                 borderRadius: "var(--radius-badge)",
               }}
             >
-              v1.0.0
+              v1.1.1
             </span>
           </div>
 
@@ -358,7 +329,7 @@ export function Settings({ settings, loading, error, onSave }: SettingsProps) {
               <div className="text-xs" style={{ color: "var(--text-muted)" }}>
                 Version
               </div>
-              <div className="mt-0.5 font-mono font-semibold">1.0.0</div>
+              <div className="mt-0.5 font-mono font-semibold">1.1.1</div>
             </div>
             <div className="inset-box p-2.5">
               <div className="text-xs" style={{ color: "var(--text-muted)" }}>

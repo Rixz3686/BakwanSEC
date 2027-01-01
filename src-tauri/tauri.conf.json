@@ -1,46 +1,54 @@
 {
-  "$schema": "https://schema.tauri.app/config/2",
-  "productName": "BakwanSEC",
-  "version": "1.0.0",
-  "identifier": "com.bakwansec.app",
-  "build": {
-    "beforeDevCommand": "bun run dev",
-    "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "bun run build",
-    "frontendDist": "../dist"
-  },
-  "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "BakwanSEC",
-        "create": false,
-        "width": 1360,
-        "height": 860,
-        "minWidth": 1180,
-        "minHeight": 780,
-        "center": true,
-        "resizable": true,
-        "additionalBrowserArgs": "--disable-extensions --disable-background-networking --disable-sync"
-      }
-    ],
-    "security": {
-      "csp": null
-    }
-  },
-  "bundle": {
-    "active": true,
-    "targets": "all",
-    "icon": [
-      "icons/32x32.png",
-      "icons/128x128.png",
-      "icons/128x128@2x.png",
-      "icons/icon.ico"
-    ],
-    "windows": {
-      "nsis": {
-        "installerIcon": "icons/icon.ico"
-      }
-    }
-  }
+    "$schema":  "https://schema.tauri.app/config/2",
+    "productName":  "BakwanSEC",
+    "version":  "1.1.1",
+    "identifier":  "com.bakwansec.app",
+    "build":  {
+                  "beforeDevCommand":  "bun run dev",
+                  "devUrl":  "http://localhost:1420",
+                  "beforeBuildCommand":  "bun run build",
+                  "frontendDist":  "../dist"
+              },
+    "app":  {
+                "windows":  [
+                                {
+                                    "label":  "main",
+                                    "title":  "BakwanSEC",
+                                    "create":  false,
+                                    "width":  1360,
+                                    "height":  860,
+                                    "minWidth":  1180,
+                                    "minHeight":  780,
+                                    "center":  true,
+                                    "resizable":  true,
+                                    "additionalBrowserArgs":  "--disable-extensions --disable-background-networking --disable-sync"
+                                }
+                            ],
+                "security":  {
+                                 "csp":  null
+                             }
+            },
+    "bundle":  {
+                   "active":  true,
+                   "targets":  [
+                                   "msi"
+                               ],
+                   "icon":  [
+                                "icons/32x32.png",
+                                "icons/128x128.png",
+                                "icons/128x128@2x.png",
+                                "icons/icon.ico"
+                            ],
+                   "windows":  {
+                                   "wix":  {
+                                               "language":  "en-US"
+                                           }
+                               },
+                   "publisher":  "Rixz3686",
+                   "homepage":  "https://github.com/Rixz3686/BakwanSEC",
+                   "copyright":  "Copyright (c) 2026 Rixz3686. Licensed under GPL-3.0.",
+                   "license":  "GPL-3.0",
+                   "licenseFile":  "license.rtf",
+                   "shortDescription":  "Local-first Windows security, privacy and optimization suite"
+               }
 }

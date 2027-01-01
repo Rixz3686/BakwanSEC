@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
   FileText,
   Flame,
-  HardDrive,
   Lock,
   ShieldCheck,
   SlidersHorizontal,
@@ -13,7 +12,9 @@ import {
 } from "lucide-react";
 import type { FindingDetail } from "../components/DetailDrawer";
 import { StatusBadge } from "../components/StatusBadge";
-import { formatAuditAction } from "../lib/format";
+import { SystemOverviewPanel } from "../components/SystemOverviewPanel";
+import { subscribeCacheClear } from "../lib/cache";
+import { formatAuditAction, formatGB } from "../lib/format";
 import {
   getDeepCleanOverview,
   getSecurityOverview,
@@ -35,6 +36,7 @@ interface OverviewProps {
   permissions: AppPermission[];
   leases: PermissionLease[];
   isAdmin: boolean;
+  active?: boolean;
   onNavigate: (tab: string) => void;
   onOpenFinding: (finding: FindingDetail) => void;
   onRunInitialScan: () => void;
@@ -62,19 +64,12 @@ function formatDateTime(iso: string | null | undefined): string {
   });
 }
 
-function formatGB(bytes: number): string {
-  const gb = bytes / (1024 * 1024 * 1024);
-  return `${gb.toLocaleString("id-ID", {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  })} GB`;
-}
-
 export function Overview({
   logs,
   permissions,
   leases,
   isAdmin,
+  active = true,
   onNavigate,
   onOpenFinding,
   onRunInitialScan,
@@ -86,10 +81,10 @@ export function Overview({
   const [cleanOverview, setCleanOverview] = useState<DeepCleanOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([
+  const loadOverview = useCallback(() => {
+    return Promise.all([
       getSecurityOverview(),
       listSecurityChecks(),
       listIncidents(),
@@ -97,7 +92,7 @@ export function Overview({
       getDeepCleanOverview(false),
     ])
       .then(([ov, chk, inc, inv, clean]) => {
-        if (!active) return;
+        if (!mountedRef.current) return;
         setOverview(ov);
         setChecks(chk);
         setIncidents(inc);
@@ -106,15 +101,24 @@ export function Overview({
         setError(null);
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : String(err));
+        if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (mountedRef.current) setLoading(false);
       });
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    loadOverview();
+    const unsub = subscribeCacheClear(() => {
+      loadOverview();
+    });
     return () => {
-      active = false;
+      mountedRef.current = false;
+      unsub();
     };
-  }, [logs]);
+  }, [loadOverview]);
 
   const privacyStats = useMemo(() => {
     const allowed = permissions.filter((p) => p.current_status === "allow").length;
@@ -189,198 +193,130 @@ export function Overview({
   const secureRatio = Math.round((overview.secure_count / total) * 100);
   const attentionChecks = checks.filter((c) => c.status !== "secure");
   const openIncidents = incidents.filter((i) => i.status !== "resolved");
-  const ramGb = inventory ? (inventory.total_memory_mb / 1024).toFixed(0) : "-";
 
   return (
     <div className="space-y-4">
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <button
-          type="button"
-          onClick={() => onNavigate("posture")}
-          className="surface-card group flex min-h-[104px] cursor-pointer flex-col justify-between p-4 text-left transition-colors hover:border-[#4589ff]"
-        >
-          <div className="flex items-center justify-between text-xs">
-            <span style={{ color: "var(--text-muted)" }}>Posture Coverage</span>
-            <ShieldCheck className="h-4 w-4" style={{ color: "var(--status-secure-text)" }} aria-hidden="true" />
-          </div>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="font-mono text-2xl font-bold">{secureRatio}%</span>
-            <span className="font-mono text-xs" style={{ color: "var(--text-secondary)" }}>
-              {overview.secure_count}/{total} checks
-            </span>
-          </div>
-          <div
-            className="mt-2 h-1.5 w-full overflow-hidden"
-            style={{ background: "var(--bg-inset)" }}
-          >
-            <div
-              className="h-full"
-              style={{ width: `${secureRatio}%`, background: "var(--status-secure-bar)" }}
-            />
-          </div>
-        </button>
+      <SystemOverviewPanel inventory={inventory} onNavigate={onNavigate} active={active} />
 
-        <button
-          type="button"
-          onClick={() => onNavigate("incidents")}
-          className="surface-card group flex min-h-[104px] cursor-pointer flex-col justify-between p-4 text-left transition-colors hover:border-[#4589ff]"
-        >
-          <div className="flex items-center justify-between text-xs">
-            <span style={{ color: "var(--text-muted)" }}>Open Incidents</span>
-            <AlertTriangle
-              className="h-4 w-4"
-              style={{
-                color:
-                  openIncidents.length > 0
-                    ? "var(--status-critical-text)"
-                    : "var(--status-secure-text)",
-              }}
-              aria-hidden="true"
-            />
-          </div>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="font-mono text-2xl font-bold">{openIncidents.length}</span>
-            <StatusBadge
-              status={openIncidents.length > 0 ? "critical" : "secure"}
-              label={openIncidents.length > 0 ? "Needs Review" : "All Clear"}
-            />
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate("privacy")}
-          className="surface-card group flex min-h-[104px] cursor-pointer flex-col justify-between p-4 text-left transition-colors hover:border-[#4589ff]"
-        >
-          <div className="flex items-center justify-between text-xs">
-            <span style={{ color: "var(--text-muted)" }}>Privacy & Leases</span>
-            <Lock className="h-4 w-4" style={{ color: "var(--accent-text)" }} aria-hidden="true" />
-          </div>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="font-mono text-2xl font-bold">{privacyStats.allowed}</span>
-            <span className="font-mono text-xs" style={{ color: "var(--text-secondary)" }}>
-              {privacyStats.leases} active leases
-            </span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate("deep_clean")}
-          className="surface-card group flex min-h-[104px] cursor-pointer flex-col justify-between p-4 text-left transition-colors hover:border-[#4589ff]"
-        >
-          <div className="flex items-center justify-between text-xs">
-            <span style={{ color: "var(--text-muted)" }}>Storage Available</span>
-            <HardDrive className="h-4 w-4" style={{ color: "var(--accent-text)" }} aria-hidden="true" />
-          </div>
-          {storageStats.drives.length === 0 ? (
-            <div className="mt-2 font-mono text-xs" style={{ color: "var(--text-muted)" }}>
-              No drives detected
-            </div>
-          ) : (
-            <div className="mt-2 space-y-1.5">
-              {storageStats.drives.map((d) => {
-                const used = Math.max(0, d.total_bytes - d.free_bytes);
-                const usedPct = d.total_bytes > 0 ? Math.round((used / d.total_bytes) * 100) : 0;
-                return (
-                  <div key={d.letter} className="space-y-1">
-                    <div className="flex items-baseline justify-between gap-2 font-mono text-xs">
-                      <span className="font-semibold">
-                        {d.letter.replace("\\", "")}
-                      </span>
-                      <span style={{ color: "var(--text-secondary)" }}>
-                        {formatGB(d.free_bytes)} / {formatGB(d.total_bytes)} ({usedPct}%)
-                      </span>
-                    </div>
-                    <div
-                      className="h-1 w-full overflow-hidden"
-                      style={{ background: "var(--bg-inset)" }}
-                    >
-                      <div
-                        className="h-full"
-                        style={{
-                          width: `${usedPct}%`,
-                          background:
-                            usedPct > 85 ? "var(--status-critical-bar)" : "var(--accent)",
-                        }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </button>
-      </section>
-
-      <section className="surface-card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold">Posture & Host Coverage</h2>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--text-muted)" }}>
-              {inventory && (
-                <>
-                  <span className="font-mono">{inventory.hostname}</span>
-                  <span>|</span>
-                  <span>{inventory.os_name} ({inventory.os_version})</span>
-                  <span>|</span>
-                  <span className="font-mono">{ramGb} GB RAM</span>
-                  <span>|</span>
-                </>
-              )}
+      <div className="grid items-stretch gap-4 lg:grid-cols-3">
+        <section className="surface-card flex flex-col justify-between p-4 lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <ShieldCheck
+                className="h-4 w-4 shrink-0"
+                style={{ color: "var(--status-secure-text)" }}
+                aria-hidden="true"
+              />
+              <h2 className="text-sm font-semibold">Security Posture</h2>
               <span
-                className="font-semibold"
-                style={{ color: isAdmin ? "var(--status-secure-text)" : "var(--status-warning-text)" }}
+                className="rounded px-2 py-0.5 text-[11px] font-semibold"
+                style={{
+                  background: isAdmin ? "var(--status-secure-bg)" : "var(--status-warning-bg)",
+                  color: isAdmin ? "var(--status-secure-text)" : "var(--status-warning-text)",
+                }}
               >
                 {isAdmin ? "Elevated (HKCU + HKLM)" : "User Mode (HKCU)"}
               </span>
             </div>
+            <div className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+              Last scan: {formatDateTime(overview.last_scan_at)}
+            </div>
           </div>
-          <div className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
-            Last scan: {formatDateTime(overview.last_scan_at)}
+
+          <div className="mt-4 flex items-baseline justify-between gap-2">
+            <span className="font-mono text-2xl font-bold">{secureRatio}%</span>
+            <span className="font-mono text-xs" style={{ color: "var(--text-secondary)" }}>
+              {overview.secure_count}/{total} checks passed
+            </span>
           </div>
-        </div>
 
-        <div
-          className="mt-4 flex h-2.5 w-full overflow-hidden"
-          style={{ background: "var(--bg-inset)" }}
-          aria-label="Security posture coverage bar"
-        >
-          {overview.secure_count > 0 && (
-            <div style={{ width: pct(overview.secure_count), background: "var(--status-secure-bar)" }} />
-          )}
-          {overview.warning_count > 0 && (
-            <div style={{ width: pct(overview.warning_count), background: "var(--status-warning-bar)" }} />
-          )}
-          {overview.critical_count > 0 && (
-            <div style={{ width: pct(overview.critical_count), background: "var(--status-critical-bar)" }} />
-          )}
-          {overview.unknown_count > 0 && (
-            <div style={{ width: pct(overview.unknown_count), background: "var(--status-unknown-bar)" }} />
-          )}
-        </div>
+          <div
+            className="mt-3 flex h-2.5 w-full overflow-hidden"
+            style={{ background: "var(--bg-inset)" }}
+            aria-label="Security posture coverage bar"
+          >
+            {overview.secure_count > 0 && (
+              <div style={{ width: pct(overview.secure_count), background: "var(--status-secure-bar)" }} />
+            )}
+            {overview.warning_count > 0 && (
+              <div style={{ width: pct(overview.warning_count), background: "var(--status-warning-bar)" }} />
+            )}
+            {overview.critical_count > 0 && (
+              <div style={{ width: pct(overview.critical_count), background: "var(--status-critical-bar)" }} />
+            )}
+            {overview.unknown_count > 0 && (
+              <div style={{ width: pct(overview.unknown_count), background: "var(--status-unknown-bar)" }} />
+            )}
+          </div>
 
-        <div className="mt-3 flex flex-wrap gap-3 text-xs">
-          {(
-            [
-              ["secure", overview.secure_count],
-              ["warning", overview.warning_count],
-              ["critical", overview.critical_count],
-              ["unknown", overview.unknown_count],
-            ] as const
-          ).map(([status, count]) => (
-            <button
-              key={status}
-              type="button"
-              onClick={() => onNavigate("posture")}
-              className="inset-box flex min-h-[40px] cursor-pointer items-center gap-2 px-3"
-            >
-              <StatusBadge status={status} />
-              <span className="font-mono font-semibold">{count}</span>
-            </button>
-          ))}
+          <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+            {(
+              [
+                ["secure", overview.secure_count],
+                ["warning", overview.warning_count],
+                ["critical", overview.critical_count],
+                ["unknown", overview.unknown_count],
+              ] as const
+            ).map(([status, count]) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => onNavigate("posture")}
+                className="inset-box flex min-h-[40px] cursor-pointer items-center justify-between gap-2 px-3 transition-colors hover:border-[#4589ff]"
+              >
+                <StatusBadge status={status} />
+                <span className="font-mono font-semibold">{count}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <div className="flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={() => onNavigate("incidents")}
+            className="surface-card group flex flex-1 cursor-pointer flex-col justify-between p-4 text-left transition-colors hover:border-[#4589ff]"
+          >
+            <div className="flex items-center justify-between text-xs">
+              <span style={{ color: "var(--text-muted)" }}>Open Incidents</span>
+              <AlertTriangle
+                className="h-4 w-4"
+                style={{
+                  color:
+                    openIncidents.length > 0
+                      ? "var(--status-critical-text)"
+                      : "var(--status-secure-text)",
+                }}
+                aria-hidden="true"
+              />
+            </div>
+            <div className="mt-2 flex items-baseline justify-between">
+              <span className="font-mono text-2xl font-bold">{openIncidents.length}</span>
+              <StatusBadge
+                status={openIncidents.length > 0 ? "critical" : "secure"}
+                label={openIncidents.length > 0 ? "Needs Review" : "All Clear"}
+              />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate("privacy")}
+            className="surface-card group flex flex-1 cursor-pointer flex-col justify-between p-4 text-left transition-colors hover:border-[#4589ff]"
+          >
+            <div className="flex items-center justify-between text-xs">
+              <span style={{ color: "var(--text-muted)" }}>Privacy & Leases</span>
+              <Lock className="h-4 w-4" style={{ color: "var(--accent-text)" }} aria-hidden="true" />
+            </div>
+            <div className="mt-2 flex items-baseline justify-between">
+              <span className="font-mono text-2xl font-bold">{privacyStats.allowed}</span>
+              <span className="font-mono text-xs" style={{ color: "var(--text-secondary)" }}>
+                {privacyStats.leases} active leases
+              </span>
+            </div>
+          </button>
         </div>
-      </section>
+      </div>
 
       <div className="grid items-stretch gap-4 lg:grid-cols-3">
         <section className="surface-card flex h-full flex-col p-4 lg:col-span-2">
@@ -524,7 +460,7 @@ export function Overview({
 
         <section className="surface-card flex h-full flex-col p-4">
           <h2 className="text-sm font-semibold">Collector Health</h2>
-          <div className="mt-3 grid flex-1 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+          <div className="grid-natural mt-3 grid flex-1 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
             {overview.collectors.length === 0 ? (
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
                 Run Scan to initialize collectors.
@@ -566,7 +502,7 @@ export function Overview({
       <div className="grid items-stretch gap-4 lg:grid-cols-3">
         <section className="surface-card flex h-full flex-col justify-between p-4 lg:col-span-2">
           <h2 className="text-sm font-semibold">Quick Actions</h2>
-          <div className="mt-3 grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="grid-natural mt-3 grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2">
             {[
               {
                 tab: "deep_clean",
@@ -637,7 +573,7 @@ export function Overview({
                         {d.letter.replace("\\", "")} {d.label ? `(${d.label})` : ""}
                       </span>
                       <span className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
-                        {formatGB(d.free_bytes)} free ({usedPct}% used)
+                        {formatGB(d.free_bytes, 1)} free ({usedPct}% used)
                       </span>
                     </div>
                     <div
